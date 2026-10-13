@@ -14,14 +14,30 @@ type Props = {
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
 };
 
-const STREET =
+const STREET_URL =
   "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const SAT =
-  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+/** Esri World Imagery — z/y/x order; attribution required (see README). */
+const SAT_URL =
+  "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+
+function layerFor(mode: BaseMapMode): L.TileLayer {
+  if (mode === "satellite") {
+    return L.tileLayer(SAT_URL, {
+      attribution:
+        "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community",
+      maxZoom: 19,
+      crossOrigin: true,
+    });
+  }
+  return L.tileLayer(STREET_URL, {
+    attribution: "© OpenStreetMap",
+    maxZoom: 19,
+    crossOrigin: true,
+  });
+}
 
 /**
  * DOM/CSS-tile fallback when WebGL (MapLibre) is unavailable — e.g. some cloud VMs.
- * Keeps pan/zoom, pins, click-to-place, and drag-drop working for demos.
  */
 export function MapViewFallback({
   photos,
@@ -37,6 +53,7 @@ export function MapViewFallback({
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.TileLayer | null>(null);
   const markersRef = useRef<Map<string, L.Marker>>(new Map());
+  const baseMapRef = useRef<BaseMapMode | null>(null);
   const onMapClickRef = useRef(onMapClick);
   const onPinClickRef = useRef(onPinClick);
   const onDropPhotosRef = useRef(onDropPhotos);
@@ -56,32 +73,42 @@ export function MapViewFallback({
       zoom: 6,
       zoomControl: true,
     });
-    layerRef.current = L.tileLayer(STREET, {
-      attribution: "© OpenStreetMap",
-      maxZoom: 19,
-    }).addTo(map);
+    const layer = layerFor("map");
+    layer.addTo(map);
+    layerRef.current = layer;
+    baseMapRef.current = "map";
     map.on("click", (e) => {
       if (!placingRef.current) return;
       onMapClickRef.current({ lat: e.latlng.lat, lon: e.latlng.lng });
     });
     mapRef.current = map;
+    // Container often lays out after first paint in Tauri webview.
+    requestAnimationFrame(() => map.invalidateSize());
+    const t = window.setTimeout(() => map.invalidateSize(), 200);
     return () => {
+      window.clearTimeout(t);
       map.remove();
       mapRef.current = null;
+      layerRef.current = null;
+      baseMapRef.current = null;
     };
   }, []);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !layerRef.current) return;
-    map.removeLayer(layerRef.current);
-    layerRef.current = L.tileLayer(baseMap === "map" ? STREET : SAT, {
-      attribution:
-        baseMap === "map"
-          ? "© OpenStreetMap"
-          : "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics",
-      maxZoom: 19,
-    }).addTo(map);
+    if (!map) return;
+    if (baseMapRef.current === baseMap && layerRef.current) {
+      map.invalidateSize();
+      return;
+    }
+    if (layerRef.current) {
+      map.removeLayer(layerRef.current);
+    }
+    const next = layerFor(baseMap);
+    next.addTo(map);
+    layerRef.current = next;
+    baseMapRef.current = baseMap;
+    map.invalidateSize();
   }, [baseMap]);
 
   useEffect(() => {
@@ -104,7 +131,7 @@ export function MapViewFallback({
           : ""
       }</div>`;
       const icon = L.divIcon({
-        className: "",
+        className: "pom-leaflet-pin",
         html,
         iconSize: [48, 48],
         iconAnchor: [24, 48],
@@ -125,12 +152,17 @@ export function MapViewFallback({
   }, [photos, selectedIds]);
 
   useEffect(() => {
-    if (!mapRef.current || !flyToRequest) return;
-    mapRef.current.flyTo(
-      [flyToRequest.gps.lat, flyToRequest.gps.lon],
-      Math.max(mapRef.current.getZoom(), 13),
-      { duration: 0.9 },
-    );
+    const map = mapRef.current;
+    if (!map || !flyToRequest) return;
+    map.invalidateSize();
+    const target = L.latLng(flyToRequest.gps.lat, flyToRequest.gps.lon);
+    const zoom = Math.max(map.getZoom(), 12);
+    // Prefer flyTo; setView fallback if animation path stalls.
+    try {
+      map.flyTo(target, zoom, { duration: 0.9, easeLinearity: 0.25 });
+    } catch {
+      map.setView(target, zoom, { animate: true });
+    }
   }, [flyToRequest]);
 
   useEffect(() => {
@@ -142,7 +174,7 @@ export function MapViewFallback({
   return (
     <div
       ref={containerRef}
-      className="absolute inset-0 z-0"
+      className="pom-leaflet absolute inset-0 z-0"
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("application/x-pom-photos")) {
           e.preventDefault();

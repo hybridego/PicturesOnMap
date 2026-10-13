@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { MapView } from "./MapView";
 import { MapViewFallback } from "./MapViewFallback";
+import { webglActuallyWorks } from "../lib/webgl";
 import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
 
 type Props = {
@@ -15,26 +16,14 @@ type Props = {
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
 };
 
-function webglAvailable(): boolean {
-  try {
-    const canvas = document.createElement("canvas");
-    const gl =
-      canvas.getContext("webgl2", { failIfMajorPerformanceCaveat: false }) ||
-      canvas.getContext("webgl", { failIfMajorPerformanceCaveat: false }) ||
-      canvas.getContext("experimental-webgl");
-    return !!gl;
-  } catch {
-    return false;
-  }
-}
-
 export function MapCanvas(props: Props) {
   const [mode, setMode] = useState<"maplibre" | "fallback" | "checking">(
     "checking",
   );
 
   useEffect(() => {
-    setMode(webglAvailable() ? "maplibre" : "fallback");
+    // WebKit/EGL VMs often expose a context that cannot paint MapLibre tiles.
+    setMode(webglActuallyWorks() ? "maplibre" : "fallback");
   }, []);
 
   if (mode === "checking") {
@@ -59,11 +48,16 @@ export function MapCanvas(props: Props) {
           onDropPhotos={props.onDropPhotos}
         />
         <div className="pointer-events-none absolute bottom-40 left-4 z-10 rounded-full border border-[var(--pom-line)] bg-white/90 px-2.5 py-1 text-[10px] text-[var(--pom-muted)] shadow">
-          WebGL 불가 → DOM 타일 폴백 (클러스터는 MapLibre 경로에서 지원)
+          WebGL 불가 → DOM 타일 폴백 (클러스터는 MapLibre 경로)
         </div>
       </>
     );
   }
 
-  return <MapView {...props} />;
+  return (
+    <MapView
+      {...props}
+      onFatalMapError={() => setMode("fallback")}
+    />
+  );
 }

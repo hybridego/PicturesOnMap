@@ -115,6 +115,18 @@ input {
   animation: pom-pulse-ring 1.4s ease-out infinite;
 }
 
+.pom-leaflet.leaflet-container {
+  width: 100%;
+  height: 100%;
+  font: inherit;
+  background: #e8eef2;
+}
+
+.pom-leaflet-pin {
+  background: transparent;
+  border: 0;
+}
+
 .pom-filmstrip::-webkit-scrollbar {
   height: 8px;
 }

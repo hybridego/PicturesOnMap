@@ -17,6 +17,7 @@ type Props = {
   onClusterClick: (ids: string[]) => void;
   onPinClick: (id: string, additive: boolean) => void;
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
+  onFatalMapError?: () => void;
 };
 
 type FeatureProps = {
@@ -57,6 +58,7 @@ export function MapView({
   onClusterClick,
   onPinClick,
   onDropPhotos,
+  onFatalMapError,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
@@ -67,6 +69,7 @@ export function MapView({
   const onClusterClickRef = useRef(onClusterClick);
   const onPinClickRef = useRef(onPinClick);
   const onDropPhotosRef = useRef(onDropPhotos);
+  const onFatalMapErrorRef = useRef(onFatalMapError);
   const placingRef = useRef(placing);
   const selectedIdsRef = useRef(selectedIds);
 
@@ -75,6 +78,7 @@ export function MapView({
     onClusterClickRef.current = onClusterClick;
     onPinClickRef.current = onPinClick;
     onDropPhotosRef.current = onDropPhotos;
+    onFatalMapErrorRef.current = onFatalMapError;
     placingRef.current = placing;
     selectedIdsRef.current = selectedIds;
   });
@@ -91,6 +95,13 @@ export function MapView({
     });
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "top-right");
     mapRef.current = map;
+
+    map.on("error", (e) => {
+      const msg = String(e.error ?? e);
+      if (/webgl|context|shader|framebuffer/i.test(msg)) {
+        onFatalMapErrorRef.current?.();
+      }
+    });
 
     map.on("load", () => {
       map.addSource("photos", {

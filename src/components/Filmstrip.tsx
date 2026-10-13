@@ -42,10 +42,17 @@ export function Filmstrip({
         </div>
 
         {photos.length === 0 ? (
-          <div className="flex h-[92px] items-center justify-center rounded-2xl border border-dashed border-[var(--pom-line)] text-sm text-[var(--pom-muted)]">
-            {unplacedOnly && totalCount > 0
-              ? "미배치 사진이 없습니다"
-              : "가져온 사진이 여기에 나타납니다"}
+          <div className="flex h-[92px] flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-[var(--pom-line)] text-sm text-[var(--pom-muted)]">
+            {unplacedOnly && totalCount > 0 ? (
+              <>
+                <span>미배치 사진이 없습니다</span>
+                <span className="text-xs">
+                  전체 {totalCount}장은 필터를 끄면 다시 보입니다
+                </span>
+              </>
+            ) : (
+              "가져온 사진이 여기에 나타납니다"
+            )}
           </div>
         ) : (
           <div className="pom-filmstrip flex gap-2.5 overflow-x-auto pb-1">

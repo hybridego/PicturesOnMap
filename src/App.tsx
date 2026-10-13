@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Header } from "./components/Header";
 import { AddressSearch } from "./components/AddressSearch";
-import { MapView } from "./components/MapView";
+import { MapCanvas } from "./components/MapCanvas";
 import { Filmstrip } from "./components/Filmstrip";
 import { EmptyState } from "./components/EmptyState";
 import { SaveModal } from "./components/SaveModal";
@@ -152,7 +152,7 @@ export default function App() {
 
   return (
     <div className="relative h-full w-full overflow-hidden">
-      <MapView
+      <MapCanvas
         photos={photosApi.photos}
         selectedIds={photosApi.selectedIds}
         baseMap={baseMap}
@@ -195,6 +195,12 @@ export default function App() {
         <EmptyState
           onOpenFiles={() => void openFiles()}
           onOpenFolder={() => void openFolder()}
+          onLoadSamples={() => {
+            void photosApi.importFromPaths([
+              // Absolute sample pack shipped in-repo for demos
+              "/workspace/samples",
+            ]);
+          }}
           importing={photosApi.importing}
         />
       )}

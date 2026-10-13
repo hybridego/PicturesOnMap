@@ -1,10 +1,16 @@
 type Props = {
   onOpenFiles: () => void;
   onOpenFolder: () => void;
+  onLoadSamples?: () => void;
   importing: boolean;
 };
 
-export function EmptyState({ onOpenFiles, onOpenFolder, importing }: Props) {
+export function EmptyState({
+  onOpenFiles,
+  onOpenFolder,
+  onLoadSamples,
+  importing,
+}: Props) {
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-6">
       <div className="pointer-events-auto pom-fade-up max-w-lg rounded-3xl border border-[var(--pom-line)] bg-white/90 p-8 text-center shadow-[var(--pom-shadow)] backdrop-blur-md">
@@ -35,6 +41,16 @@ export function EmptyState({ onOpenFiles, onOpenFolder, importing }: Props) {
           >
             폴더 열기
           </button>
+          {onLoadSamples && (
+            <button
+              type="button"
+              disabled={importing}
+              onClick={onLoadSamples}
+              className="rounded-full border border-dashed border-[var(--pom-accent)] px-4 py-2 text-sm font-medium text-[var(--pom-accent-strong)] hover:bg-[var(--pom-accent-soft)] disabled:opacity-50"
+            >
+              샘플 불러오기
+            </button>
+          )}
         </div>
         <p className="mt-4 text-xs text-[var(--pom-muted)]">
           또는 창에 파일을 드래그앤드롭하세요

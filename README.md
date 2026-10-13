@@ -64,7 +64,7 @@ npm run tauri build
 
 | 용도 | 소스 | 비고 |
 |------|------|------|
-| 일반 지도 | [OpenFreeMap](https://openfreemap.org/) Positron | 무료 벡터 스타일 |
+| 일반 지도 | [OpenFreeMap](https://openfreemap.org/) Positron (MapLibre) | 무료 벡터 스타일. WebGL 불가 환경에서는 Leaflet+OSM 래스터 폴백 |
 | 위성 | Esri World Imagery 래스터 타일 | UI에 Esri attribution 표시. **무제한 상업 위성 라이선스가 아님** — 개인/합리적 사용·attribution 유지. 상용 대량 트래픽이면 자체 타일/유료 계약으로 교체 |
 | 주소 검색 | OpenStreetMap [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) | 앱 식별·디바운스·대량 스크래핑 금지 |
 

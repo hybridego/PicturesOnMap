@@ -1,0 +1,195 @@
+import { useCallback, useMemo, useState } from "react";
+import type { GpsPoint, Photo, SaveProgress, WriteResult } from "../lib/types";
+import { importPhotos, writeGpsBatch } from "../lib/tauriApi";
+
+function mergePhotos(existing: Photo[], incoming: Photo[]): Photo[] {
+  const byPath = new Map(existing.map((p) => [p.path, p]));
+  for (const photo of incoming) {
+    const prev = byPath.get(photo.path);
+    if (prev) {
+      byPath.set(photo.path, {
+        ...photo,
+        id: prev.id,
+        gps: prev.dirty ? prev.gps : photo.gps ?? prev.gps,
+        dirty: prev.dirty,
+      });
+    } else {
+      byPath.set(photo.path, photo);
+    }
+  }
+  return Array.from(byPath.values());
+}
+
+export function usePhotos() {
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [unplacedOnly, setUnplacedOnly] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [saveProgress, setSaveProgress] = useState<SaveProgress | null>(null);
+
+  const visiblePhotos = useMemo(() => {
+    if (!unplacedOnly) return photos;
+    return photos.filter((p) => !p.gps);
+  }, [photos, unplacedOnly]);
+
+  const dirtyCount = useMemo(
+    () => photos.filter((p) => p.dirty && p.gps).length,
+    [photos],
+  );
+
+  const placedPhotos = useMemo(
+    () => photos.filter((p): p is Photo & { gps: GpsPoint } => !!p.gps),
+    [photos],
+  );
+
+  const selectedPhotos = useMemo(
+    () => photos.filter((p) => selectedIds.has(p.id)),
+    [photos, selectedIds],
+  );
+
+  const importFromPaths = useCallback(async (paths: string[]) => {
+    if (!paths.length) return;
+    setImporting(true);
+    setImportError(null);
+    try {
+      const loaded = await importPhotos(paths);
+      setPhotos((prev) => mergePhotos(prev, loaded));
+      if (loaded.length === 1) {
+        setSelectedIds(new Set([loaded[0].id]));
+      }
+    } catch (e) {
+      setImportError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setImporting(false);
+    }
+  }, []);
+
+  const selectPhoto = useCallback(
+    (id: string, opts?: { additive?: boolean; range?: boolean }) => {
+      setSelectedIds((prev) => {
+        if (opts?.additive) {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        }
+        if (opts?.range && prev.size > 0) {
+          const list = visiblePhotos;
+          const anchorId = Array.from(prev).at(-1);
+          const a = list.findIndex((p) => p.id === anchorId);
+          const b = list.findIndex((p) => p.id === id);
+          if (a >= 0 && b >= 0) {
+            const [lo, hi] = a < b ? [a, b] : [b, a];
+            return new Set(list.slice(lo, hi + 1).map((p) => p.id));
+          }
+        }
+        return new Set([id]);
+      });
+    },
+    [visiblePhotos],
+  );
+
+  const selectMany = useCallback((ids: string[]) => {
+    setSelectedIds(new Set(ids));
+  }, []);
+
+  const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+
+  const placeSelectedAt = useCallback((gps: GpsPoint) => {
+    setPhotos((prev) =>
+      prev.map((p) =>
+        selectedIds.has(p.id) ? { ...p, gps, dirty: true } : p,
+      ),
+    );
+  }, [selectedIds]);
+
+  const placeIdsAt = useCallback((ids: string[], gps: GpsPoint) => {
+    const idSet = new Set(ids);
+    setPhotos((prev) =>
+      prev.map((p) => (idSet.has(p.id) ? { ...p, gps, dirty: true } : p)),
+    );
+  }, []);
+
+  const applyGpsMap = useCallback(
+    (updates: Record<string, GpsPoint>) => {
+      setPhotos((prev) =>
+        prev.map((p) =>
+          updates[p.id]
+            ? { ...p, gps: updates[p.id], dirty: true }
+            : p,
+        ),
+      );
+    },
+    [],
+  );
+
+  const saveDirtyGps = useCallback(async () => {
+    const targets = photos.filter((p) => p.dirty && p.gps);
+    if (!targets.length) return;
+
+    setSaveProgress({
+      total: targets.length,
+      done: 0,
+      results: [],
+      running: true,
+    });
+
+    const chunkSize = 8;
+    const allResults: WriteResult[] = [];
+    for (let i = 0; i < targets.length; i += chunkSize) {
+      const chunk = targets.slice(i, i + chunkSize);
+      const results = await writeGpsBatch(
+        chunk.map((p) => ({
+          path: p.path,
+          lat: p.gps!.lat,
+          lon: p.gps!.lon,
+        })),
+      );
+      allResults.push(...results);
+      setSaveProgress({
+        total: targets.length,
+        done: Math.min(i + chunkSize, targets.length),
+        results: [...allResults],
+        running: true,
+      });
+    }
+
+    const okPaths = new Set(allResults.filter((r) => r.ok).map((r) => r.path));
+    setPhotos((prev) =>
+      prev.map((p) =>
+        okPaths.has(p.path) ? { ...p, dirty: false } : p,
+      ),
+    );
+    setSaveProgress({
+      total: targets.length,
+      done: targets.length,
+      results: allResults,
+      running: false,
+    });
+  }, [photos]);
+
+  return {
+    photos,
+    visiblePhotos,
+    placedPhotos,
+    selectedIds,
+    selectedPhotos,
+    unplacedOnly,
+    setUnplacedOnly,
+    importing,
+    importError,
+    setImportError,
+    dirtyCount,
+    saveProgress,
+    setSaveProgress,
+    importFromPaths,
+    selectPhoto,
+    selectMany,
+    clearSelection,
+    placeSelectedAt,
+    placeIdsAt,
+    applyGpsMap,
+    saveDirtyGps,
+  };
+}

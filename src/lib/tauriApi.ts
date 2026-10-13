@@ -1,0 +1,100 @@
+import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import type {
+  GpxTrack,
+  MatchSuggestion,
+  Photo,
+  PhotoDto,
+  WriteResult,
+} from "./types";
+
+function fromDto(dto: PhotoDto): Photo {
+  return {
+    id: dto.id,
+    path: dto.path,
+    name: dto.name,
+    format: dto.format,
+    gps: dto.gps,
+    dirty: false,
+    takenAt: dto.takenAt,
+    thumbDataUrl: dto.thumbDataUrl,
+    thumbError: dto.thumbError,
+  };
+}
+
+export async function checkBackend(): Promise<{
+  exiftool: boolean;
+  version: string;
+}> {
+  return invoke("check_backend");
+}
+
+export async function importPhotos(paths: string[]): Promise<Photo[]> {
+  const rows = await invoke<PhotoDto[]>("import_photos", { paths });
+  return rows.map(fromDto);
+}
+
+export async function pickPhotosOrFolder(): Promise<string[] | null> {
+  const selected = await open({
+    multiple: true,
+    directory: false,
+    title: "사진 열기",
+    filters: [
+      {
+        name: "Images",
+        extensions: ["jpg", "jpeg", "png", "heic", "heif"],
+      },
+    ],
+  });
+  if (selected === null) return null;
+  return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function pickFolder(): Promise<string[] | null> {
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: "폴더 열기",
+  });
+  if (selected === null) return null;
+  return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function pickGpx(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title: "GPX 불러오기",
+    filters: [{ name: "GPX", extensions: ["gpx"] }],
+  });
+  if (!selected || Array.isArray(selected)) return null;
+  return selected;
+}
+
+export async function writeGpsBatch(
+  items: Array<{ path: string; lat: number; lon: number }>,
+): Promise<WriteResult[]> {
+  return invoke("write_gps_batch", { items });
+}
+
+export async function loadGpxTrack(path: string): Promise<GpxTrack> {
+  return invoke("load_gpx_track", { path });
+}
+
+export async function matchGpx(
+  track: GpxTrack,
+  photos: Array<{ photoId: string; takenAt: string | null }>,
+  offsetSeconds: number,
+  maxGapSeconds = 120,
+): Promise<MatchSuggestion[]> {
+  return invoke("match_gpx", {
+    track,
+    photos,
+    offsetSeconds,
+    maxGapSeconds,
+  });
+}
+
+export function isTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}

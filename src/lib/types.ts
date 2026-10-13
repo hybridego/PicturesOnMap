@@ -1,0 +1,57 @@
+export type GpsPoint = {
+  lat: number;
+  lon: number;
+};
+
+export type Photo = {
+  id: string;
+  path: string;
+  name: string;
+  format: string;
+  gps: GpsPoint | null;
+  /** Session placement not yet written to disk */
+  dirty: boolean;
+  takenAt: string | null;
+  thumbDataUrl: string | null;
+  thumbError: string | null;
+};
+
+export type PhotoDto = {
+  id: string;
+  path: string;
+  name: string;
+  format: string;
+  gps: GpsPoint | null;
+  takenAt: string | null;
+  thumbDataUrl: string | null;
+  thumbError: string | null;
+};
+
+export type WriteResult = {
+  path: string;
+  ok: boolean;
+  error: string | null;
+};
+
+export type BaseMapMode = "map" | "satellite";
+
+export type SaveProgress = {
+  total: number;
+  done: number;
+  results: WriteResult[];
+  running: boolean;
+};
+
+export type GpxTrack = {
+  name: string | null;
+  points: Array<{ lat: number; lon: number; timeUnix: number | null }>;
+  pointCount: number;
+  timedCount: number;
+};
+
+export type MatchSuggestion = {
+  photoId: string;
+  gps: GpsPoint | null;
+  matched: boolean;
+  message: string | null;
+};

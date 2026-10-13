@@ -1,0 +1,134 @@
+import type { Photo } from "../lib/types";
+
+type Props = {
+  photos: Photo[];
+  selectedIds: Set<string>;
+  unplacedOnly: boolean;
+  onToggleUnplaced: (v: boolean) => void;
+  onSelect: (id: string, opts: { additive?: boolean; range?: boolean }) => void;
+  onFlyTo: (id: string) => void;
+  totalCount: number;
+};
+
+export function Filmstrip({
+  photos,
+  selectedIds,
+  unplacedOnly,
+  onToggleUnplaced,
+  onSelect,
+  onFlyTo,
+  totalCount,
+}: Props) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-4">
+      <div className="pointer-events-auto pom-fade-up mx-auto max-w-[1400px] rounded-3xl border border-[var(--pom-line)] bg-white/92 p-3 shadow-[var(--pom-shadow)] backdrop-blur-md">
+        <div className="mb-2 flex items-center justify-between gap-3 px-1">
+          <div className="flex items-center gap-2 text-sm text-[var(--pom-muted)]">
+            <span className="font-medium text-[var(--pom-ink)]">사진 필름스트립</span>
+            <span>
+              {photos.length}
+              {unplacedOnly ? ` / ${totalCount}` : ""}장
+            </span>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[var(--pom-line)] bg-[var(--pom-bg)] px-3 py-1.5 text-sm">
+            <input
+              type="checkbox"
+              checked={unplacedOnly}
+              onChange={(e) => onToggleUnplaced(e.target.checked)}
+              className="accent-[var(--pom-accent)]"
+            />
+            미배치만 보기
+          </label>
+        </div>
+
+        {photos.length === 0 ? (
+          <div className="flex h-[92px] items-center justify-center rounded-2xl border border-dashed border-[var(--pom-line)] text-sm text-[var(--pom-muted)]">
+            {unplacedOnly && totalCount > 0
+              ? "미배치 사진이 없습니다"
+              : "가져온 사진이 여기에 나타납니다"}
+          </div>
+        ) : (
+          <div className="pom-filmstrip flex gap-2.5 overflow-x-auto pb-1">
+            {photos.map((photo) => {
+              const selected = selectedIds.has(photo.id);
+              return (
+                <div key={photo.id} className="relative shrink-0">
+                  <button
+                    type="button"
+                    draggable
+                    onDragStart={(e) => {
+                      const ids =
+                        selected && selectedIds.size > 0
+                          ? Array.from(selectedIds)
+                          : [photo.id];
+                      e.dataTransfer.setData(
+                        "application/x-pom-photos",
+                        JSON.stringify(ids),
+                      );
+                      e.dataTransfer.effectAllowed = "copy";
+                    }}
+                    onClick={(e) =>
+                      onSelect(photo.id, {
+                        additive: e.metaKey || e.ctrlKey,
+                        range: e.shiftKey,
+                      })
+                    }
+                    className={`block h-[88px] w-[120px] overflow-hidden rounded-xl border-2 transition ${
+                      selected
+                        ? "border-[var(--pom-accent)] shadow-[0_0_0_3px_rgba(47,158,154,0.2)]"
+                        : "border-transparent hover:border-[var(--pom-line)]"
+                    }`}
+                    title={photo.name}
+                  >
+                    {photo.thumbDataUrl ? (
+                      <img
+                        src={photo.thumbDataUrl}
+                        alt={photo.name}
+                        className="h-full w-full object-cover"
+                        draggable={false}
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-[#e8eef2] px-2 text-center text-[11px] text-[var(--pom-muted)]">
+                        {photo.thumbError ?? photo.name}
+                      </div>
+                    )}
+                  </button>
+
+                  {photo.gps && (
+                    <button
+                      type="button"
+                      className="absolute bottom-1.5 right-1.5 grid h-6 w-6 place-items-center rounded-full bg-[var(--pom-accent)] text-white shadow"
+                      title="이 위치로 이동"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onFlyTo(photo.id);
+                      }}
+                    >
+                      <TinyPin />
+                    </button>
+                  )}
+                  {photo.dirty && (
+                    <span className="absolute left-1.5 top-1.5 rounded-full bg-white/95 px-1.5 py-0.5 text-[10px] font-medium text-[var(--pom-accent-strong)]">
+                      미저장
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TinyPin() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path
+        d="M12 22s6-5.8 6-11a6 6 0 1 0-12 0c0 5.2 6 11 6 11Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}

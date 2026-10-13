@@ -1,0 +1,283 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { Header } from "./components/Header";
+import { AddressSearch } from "./components/AddressSearch";
+import { MapView } from "./components/MapView";
+import { Filmstrip } from "./components/Filmstrip";
+import { EmptyState } from "./components/EmptyState";
+import { SaveModal } from "./components/SaveModal";
+import { GpxPanel } from "./components/GpxPanel";
+import { usePhotos } from "./hooks/usePhotos";
+import {
+  checkBackend,
+  isTauri,
+  loadGpxTrack,
+  matchGpx,
+  pickFolder,
+  pickGpx,
+  pickPhotosOrFolder,
+} from "./lib/tauriApi";
+import type {
+  BaseMapMode,
+  GpsPoint,
+  GpxTrack,
+  MatchSuggestion,
+} from "./lib/types";
+
+export default function App() {
+  const photosApi = usePhotos();
+  const [baseMap, setBaseMap] = useState<BaseMapMode>("map");
+  const [flyToRequest, setFlyToRequest] = useState<{
+    gps: GpsPoint;
+    nonce: number;
+  } | null>(null);
+  const [backendOk, setBackendOk] = useState<boolean | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [gpxTrack, setGpxTrack] = useState<GpxTrack | null>(null);
+  const [gpxSuggestions, setGpxSuggestions] = useState<MatchSuggestion[] | null>(
+    null,
+  );
+  const [gpxMatching, setGpxMatching] = useState(false);
+
+  const placing = photosApi.selectedIds.size > 0;
+
+  useEffect(() => {
+    if (!isTauri()) {
+      setBackendOk(false);
+      setToast("Tauri 셸에서 실행해야 파일·EXIF 기능이 동작합니다.");
+      return;
+    }
+    checkBackend()
+      .then((b) => {
+        setBackendOk(b.exiftool);
+        if (!b.exiftool) {
+          setToast("exiftool이 없습니다. GPS 읽기/쓰기가 불가합니다.");
+        }
+      })
+      .catch((e) => {
+        setBackendOk(false);
+        setToast(String(e));
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 4200);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // Native file drop onto the window
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    (async () => {
+      try {
+        const webview = getCurrentWebview();
+        unlisten = await webview.onDragDropEvent((event) => {
+          if (event.payload.type === "drop") {
+            const paths = event.payload.paths;
+            if (paths?.length) void photosApi.importFromPaths(paths);
+          }
+        });
+      } catch {
+        /* web preview */
+      }
+    })();
+    return () => unlisten?.();
+  }, [photosApi]);
+
+  const openFiles = useCallback(async () => {
+    const paths = await pickPhotosOrFolder();
+    if (paths) await photosApi.importFromPaths(paths);
+  }, [photosApi]);
+
+  const openFolder = useCallback(async () => {
+    const paths = await pickFolder();
+    if (paths) await photosApi.importFromPaths(paths);
+  }, [photosApi]);
+
+  const openGpx = useCallback(async () => {
+    const path = await pickGpx();
+    if (!path) return;
+    try {
+      const track = await loadGpxTrack(path);
+      setGpxTrack(track);
+      setGpxSuggestions(null);
+      setToast(`GPX 로드: ${track.pointCount}포인트`);
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  const handleMapClick = useCallback(
+    (gps: GpsPoint) => {
+      if (photosApi.selectedIds.size === 0) return;
+      photosApi.placeSelectedAt(gps);
+    },
+    [photosApi],
+  );
+
+  const handleDropPhotos = useCallback(
+    (ids: string[], gps: GpsPoint) => {
+      photosApi.placeIdsAt(ids, gps);
+      photosApi.selectMany(ids);
+    },
+    [photosApi],
+  );
+
+  const handleFlyTo = useCallback(
+    (id: string) => {
+      const photo = photosApi.photos.find((p) => p.id === id);
+      if (!photo?.gps) return;
+      setFlyToRequest({ gps: photo.gps, nonce: Date.now() });
+    },
+    [photosApi.photos],
+  );
+
+  const handleSave = useCallback(async () => {
+    if (photosApi.dirtyCount === 0) return;
+    await photosApi.saveDirtyGps();
+  }, [photosApi]);
+
+  const statusHint = useMemo(() => {
+    if (photosApi.importing) return "사진을 가져오는 중…";
+    if (placing) {
+      return `선택 ${photosApi.selectedIds.size}장 · 지도를 클릭하거나 필름스트립에서 드래그하세요`;
+    }
+    if (photosApi.photos.length) {
+      return "사진을 선택해 배치하세요 · Shift 범위 · ⌘/Ctrl 토글";
+    }
+    return null;
+  }, [photosApi.importing, photosApi.photos.length, photosApi.selectedIds.size, placing]);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden">
+      <MapView
+        photos={photosApi.photos}
+        selectedIds={photosApi.selectedIds}
+        baseMap={baseMap}
+        flyToRequest={flyToRequest}
+        placing={placing}
+        onMapClick={handleMapClick}
+        onClusterClick={(ids) => photosApi.selectMany(ids)}
+        onPinClick={(id, additive) =>
+          photosApi.selectPhoto(id, { additive })
+        }
+        onDropPhotos={handleDropPhotos}
+      />
+
+      {/* Soft vignette so chrome stays readable on satellite */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-white/70 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-white/55 to-transparent" />
+
+      <Header
+        baseMap={baseMap}
+        onBaseMapChange={setBaseMap}
+        dirtyCount={photosApi.dirtyCount}
+        onSave={() => void handleSave()}
+        saving={!!photosApi.saveProgress?.running}
+        onOpenFiles={() => void openFiles()}
+        onOpenFolder={() => void openFolder()}
+        onOpenGpx={() => void openGpx()}
+        searchSlot={
+          <AddressSearch
+            onSelect={(hit) =>
+              setFlyToRequest({
+                gps: { lat: hit.lat, lon: hit.lon },
+                nonce: Date.now(),
+              })
+            }
+          />
+        }
+      />
+
+      {photosApi.photos.length === 0 && (
+        <EmptyState
+          onOpenFiles={() => void openFiles()}
+          onOpenFolder={() => void openFolder()}
+          importing={photosApi.importing}
+        />
+      )}
+
+      {gpxTrack && (
+        <GpxPanel
+          track={gpxTrack}
+          photos={photosApi.photos}
+          suggestions={gpxSuggestions}
+          matching={gpxMatching}
+          onMatch={(offsetSeconds) => {
+            setGpxMatching(true);
+            void matchGpx(
+              gpxTrack,
+              photosApi.photos.map((p) => ({
+                photoId: p.id,
+                takenAt: p.takenAt,
+              })),
+              offsetSeconds,
+            )
+              .then(setGpxSuggestions)
+              .catch((e) => setToast(String(e)))
+              .finally(() => setGpxMatching(false));
+          }}
+          onApply={() => {
+            if (!gpxSuggestions) return;
+            const updates: Record<string, GpsPoint> = {};
+            for (const s of gpxSuggestions) {
+              if (s.matched && s.gps) updates[s.photoId] = s.gps;
+            }
+            photosApi.applyGpsMap(updates);
+            setToast(`${Object.keys(updates).length}장에 GPX 좌표 적용`);
+          }}
+          onClose={() => {
+            setGpxTrack(null);
+            setGpxSuggestions(null);
+          }}
+        />
+      )}
+
+      <Filmstrip
+        photos={photosApi.visiblePhotos}
+        selectedIds={photosApi.selectedIds}
+        unplacedOnly={photosApi.unplacedOnly}
+        onToggleUnplaced={photosApi.setUnplacedOnly}
+        onSelect={photosApi.selectPhoto}
+        onFlyTo={handleFlyTo}
+        totalCount={photosApi.photos.length}
+      />
+
+      {statusHint && (
+        <div className="pointer-events-none absolute bottom-[132px] left-1/2 z-20 -translate-x-1/2 rounded-full border border-[var(--pom-line)] bg-white/90 px-3 py-1.5 text-xs text-[var(--pom-muted)] shadow-[var(--pom-shadow)] backdrop-blur">
+          {statusHint}
+        </div>
+      )}
+
+      {(toast || photosApi.importError) && (
+        <div className="absolute right-4 top-[72px] z-40 max-w-sm rounded-2xl border border-[var(--pom-line)] bg-white px-3 py-2 text-sm shadow-[var(--pom-shadow)]">
+          {photosApi.importError ?? toast}
+          {photosApi.importError && (
+            <button
+              type="button"
+              className="ml-2 text-[var(--pom-accent)]"
+              onClick={() => photosApi.setImportError(null)}
+            >
+              닫기
+            </button>
+          )}
+        </div>
+      )}
+
+      {backendOk === false && isTauri() && (
+        <div className="absolute bottom-36 left-4 z-30 rounded-2xl border border-[var(--pom-danger)]/30 bg-white px-3 py-2 text-xs text-[var(--pom-danger)] shadow">
+          exiftool 필요 — GPS 읽기/쓰기 불가
+        </div>
+      )}
+
+      {photosApi.saveProgress && (
+        <SaveModal
+          progress={photosApi.saveProgress}
+          onClose={() => photosApi.setSaveProgress(null)}
+        />
+      )}
+    </div>
+  );
+}

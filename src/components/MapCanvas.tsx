@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { MapView } from "./MapView";
 import { MapViewFallback } from "./MapViewFallback";
-import { webglActuallyWorks } from "../lib/webgl";
+import { isSoftwareWebgl, webglActuallyWorks } from "../lib/webgl";
 import { isTauri } from "../lib/tauriApi";
 import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
 
@@ -33,12 +33,13 @@ export function MapCanvas(props: Props) {
   );
 
   useEffect(() => {
-    // macOS Tauri WKWebView: prefer Leaflet (DOM tiles).
-    if (isAppleWebKitTauri()) {
+    // macOS Tauri WKWebView / software GL: prefer Leaflet (DOM tiles).
+    // Headless SwiftShader often passes readPixels then paints solid gray.
+    if (isAppleWebKitTauri() || isSoftwareWebgl() || !webglActuallyWorks()) {
       setMode("fallback");
       return;
     }
-    setMode(webglActuallyWorks() ? "maplibre" : "fallback");
+    setMode("maplibre");
   }, []);
 
   if (mode === "checking") {

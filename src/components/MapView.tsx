@@ -8,6 +8,7 @@ import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
 import { styleForBaseMap } from "../lib/mapStyles";
 import { breadcrumbCoords } from "../lib/timeAbsorb";
 import { bearingBetween, fovWedgeRing } from "../lib/directionWedge";
+import { mapCanvasLooksBlank } from "../lib/webgl";
 
 type Props = {
   photos: Photo[];
@@ -144,6 +145,18 @@ export function MapView({
 
     map.on("idle", () => {
       styleReadyRef.current = true;
+      // Tiles may fetch while WebGL still paints uniform gray — fall back to Leaflet.
+      window.setTimeout(() => {
+        if (fatalFiredRef.current || !mapRef.current) return;
+        try {
+          if (mapCanvasLooksBlank(map.getCanvas())) {
+            console.warn("[MapView] blank canvas after idle → Leaflet fallback");
+            fireFatal();
+          }
+        } catch {
+          /* ignore */
+        }
+      }, 600);
     });
 
     const ro =

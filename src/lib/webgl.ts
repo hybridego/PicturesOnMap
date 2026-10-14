@@ -27,3 +27,56 @@ export function webglActuallyWorks(): boolean {
     return false;
   }
 }
+
+/** Software / virtual GL often fetches tiles then paints a solid gray canvas. */
+export function isSoftwareWebgl(): boolean {
+  try {
+    const canvas = document.createElement("canvas");
+    const gl = canvas.getContext("webgl") as WebGLRenderingContext | null;
+    if (!gl) return true;
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+    if (!dbg) return false;
+    const renderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? "");
+    return /swiftshader|llvmpipe|softpipe|software|virtualbox|microsoft basic render/i.test(
+      renderer,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sample a MapLibre canvas after idle. Uniform near-gray / empty → treat as failed paint
+ * (common on headless Chrome and flaky WKWebView).
+ */
+export function mapCanvasLooksBlank(canvas: HTMLCanvasElement): boolean {
+  try {
+    const w = canvas.width;
+    const h = canvas.height;
+    if (w < 16 || h < 16) return true;
+    const probe = document.createElement("canvas");
+    probe.width = 24;
+    probe.height = 24;
+    const ctx = probe.getContext("2d");
+    if (!ctx) return false;
+    ctx.drawImage(canvas, 0, 0, w, h, 0, 0, 24, 24);
+    const { data } = ctx.getImageData(0, 0, 24, 24);
+    let sum = 0;
+    let sumSq = 0;
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      // luminance
+      const y = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      sum += y;
+      sumSq += y * y;
+      n += 1;
+    }
+    if (n === 0) return true;
+    const mean = sum / n;
+    const variance = sumSq / n - mean * mean;
+    // Blank MapLibre bg is ~uniform light gray; real maps have high variance.
+    return variance < 40 && mean > 200 && mean < 250;
+  } catch {
+    return false;
+  }
+}

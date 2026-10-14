@@ -15,6 +15,7 @@ pub struct PhotoInfo {
     pub format: String,
     pub gps: Option<GpsPoint>,
     pub taken_at: Option<String>,
+    pub direction: Option<f64>,
     pub thumb_data_url: Option<String>,
     pub thumb_error: Option<String>,
 }
@@ -74,6 +75,7 @@ pub fn import_paths(inputs: Vec<String>) -> Result<Vec<PhotoInfo>, String> {
         let meta = exif_tool::read_meta(&path).unwrap_or(exif_tool::ExifMeta {
             gps: None,
             taken_at: None,
+            direction: None,
         });
 
         let (thumb_data_url, thumb_error) = match thumbs::thumbnail_data_url(&path) {
@@ -88,6 +90,7 @@ pub fn import_paths(inputs: Vec<String>) -> Result<Vec<PhotoInfo>, String> {
             format,
             gps: meta.gps,
             taken_at: meta.taken_at,
+            direction: meta.direction,
             thumb_data_url,
             thumb_error,
         });

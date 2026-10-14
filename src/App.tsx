@@ -7,7 +7,11 @@ import { Filmstrip } from "./components/Filmstrip";
 import { EmptyState } from "./components/EmptyState";
 import { SaveModal } from "./components/SaveModal";
 import { GpxPanel } from "./components/GpxPanel";
+import { QuickView } from "./components/QuickView";
+import { AbsorbDialog } from "./components/AbsorbDialog";
 import { usePhotos } from "./hooks/usePhotos";
+import { loadSettings, saveSettings } from "./lib/settings";
+import { proposeTimeAbsorb } from "./lib/timeAbsorb";
 import {
   checkBackend,
   isTauri,
@@ -18,11 +22,24 @@ import {
   pickPhotosOrFolder,
 } from "./lib/tauriApi";
 import type {
+  AbsorbProposal,
+  AppSettings,
   BaseMapMode,
   GpsPoint,
   GpxTrack,
   MatchSuggestion,
 } from "./lib/types";
+
+function isTypingTarget(el: EventTarget | null) {
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    el.isContentEditable
+  );
+}
 
 export default function App() {
   const photosApi = usePhotos();
@@ -38,8 +55,20 @@ export default function App() {
     null,
   );
   const [gpxMatching, setGpxMatching] = useState(false);
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [quickViewOpen, setQuickViewOpen] = useState(false);
+  const [absorbOpen, setAbsorbOpen] = useState(false);
+  const [absorbProposals, setAbsorbProposals] = useState<AbsorbProposal[]>([]);
 
   const placing = photosApi.selectedIds.size > 0;
+
+  const patchSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     if (!isTauri()) {
@@ -66,7 +95,6 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Native file drop onto the window
   useEffect(() => {
     if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
@@ -84,6 +112,55 @@ export default function App() {
       }
     })();
     return () => unlisten?.();
+  }, [photosApi]);
+
+  // Keyboard: copy/paste GPS, Space quickview
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      const mod = e.metaKey || e.ctrlKey;
+
+      if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        const gps = photosApi.copyGpsFromSelection();
+        setToast(
+          gps
+            ? `좌표 복사 ${gps.lat.toFixed(5)}, ${gps.lon.toFixed(5)}`
+            : "GPS가 있는 사진을 선택하세요",
+        );
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        const n = photosApi.pasteGpsToSelection();
+        setToast(
+          n > 0
+            ? `${n}장에 좌표 붙여넣기`
+            : photosApi.gpsClipboard
+              ? "붙여넣을 사진을 선택하세요"
+              : "먼저 좌표를 복사하세요 (⌘/Ctrl+Shift+C)",
+        );
+        return;
+      }
+
+      if (e.code === "Space" && !e.repeat) {
+        if (photosApi.selectedPhotos.length === 0) return;
+        e.preventDefault();
+        setQuickViewOpen(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") setQuickViewOpen(false);
+    };
+    const onBlur = () => setQuickViewOpen(false);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
   }, [photosApi]);
 
   const openFiles = useCallback(async () => {
@@ -108,6 +185,15 @@ export default function App() {
       setToast(e instanceof Error ? e.message : String(e));
     }
   }, []);
+
+  const openAbsorb = useCallback(() => {
+    const proposals = proposeTimeAbsorb(
+      photosApi.photos,
+      settings.absorbWindowMinutes,
+    );
+    setAbsorbProposals(proposals);
+    setAbsorbOpen(true);
+  }, [photosApi.photos, settings.absorbWindowMinutes]);
 
   const handleMapClick = useCallback(
     (gps: GpsPoint) => {
@@ -136,16 +222,21 @@ export default function App() {
 
   const handleSave = useCallback(async () => {
     if (photosApi.dirtyCount === 0) return;
-    await photosApi.saveDirtyGps();
-  }, [photosApi]);
+    await photosApi.saveDirtyGps(settings.preserveMtime);
+  }, [photosApi, settings.preserveMtime]);
+
+  const quickViewPhoto = useMemo(() => {
+    if (photosApi.selectedPhotos.length === 0) return null;
+    return photosApi.selectedPhotos[photosApi.selectedPhotos.length - 1];
+  }, [photosApi.selectedPhotos]);
 
   const statusHint = useMemo(() => {
     if (photosApi.importing) return "사진을 가져오는 중…";
     if (placing) {
-      return `선택 ${photosApi.selectedIds.size}장 · 지도를 클릭하거나 필름스트립에서 드래그하세요`;
+      return `선택 ${photosApi.selectedIds.size}장 · 지도 클릭/드래그 · ⌘⇧C 복사 · Space 퀵뷰`;
     }
     if (photosApi.photos.length) {
-      return "사진을 선택해 배치하세요 · Shift 범위 · ⌘/Ctrl 토글";
+      return "선택 · Shift 범위 · ⌘/Ctrl 토글 · ⌘⇧C/V 좌표 · Space 퀵뷰";
     }
     return null;
   }, [photosApi.importing, photosApi.photos.length, photosApi.selectedIds.size, placing]);
@@ -158,15 +249,16 @@ export default function App() {
         baseMap={baseMap}
         flyToRequest={flyToRequest}
         placing={placing}
+        showBreadcrumb={settings.showBreadcrumb}
         onMapClick={handleMapClick}
         onClusterClick={(ids) => photosApi.selectMany(ids)}
         onPinClick={(id, additive) =>
           photosApi.selectPhoto(id, { additive })
         }
         onDropPhotos={handleDropPhotos}
+        onDirectionChange={photosApi.setDirectionForId}
       />
 
-      {/* Soft vignette so chrome stays readable on satellite */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-white/70 to-transparent" />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-white/55 to-transparent" />
 
@@ -179,6 +271,9 @@ export default function App() {
         onOpenFiles={() => void openFiles()}
         onOpenFolder={() => void openFolder()}
         onOpenGpx={() => void openGpx()}
+        onOpenAbsorb={openAbsorb}
+        settings={settings}
+        onSettingsChange={patchSettings}
         searchSlot={
           <AddressSearch
             onSelect={(hit) =>
@@ -196,10 +291,7 @@ export default function App() {
           onOpenFiles={() => void openFiles()}
           onOpenFolder={() => void openFolder()}
           onLoadSamples={() => {
-            void photosApi.importFromPaths([
-              // Absolute sample pack shipped in-repo for demos
-              "/workspace/samples",
-            ]);
+            void photosApi.importFromPaths(["/workspace/samples"]);
           }}
           importing={photosApi.importing}
         />
@@ -240,6 +332,27 @@ export default function App() {
           }}
         />
       )}
+
+      {absorbOpen && (
+        <AbsorbDialog
+          proposals={absorbProposals}
+          windowMinutes={settings.absorbWindowMinutes}
+          onWindowMinutes={(m) => {
+            patchSettings({ absorbWindowMinutes: m });
+            setAbsorbProposals(proposeTimeAbsorb(photosApi.photos, m));
+          }}
+          onCancel={() => setAbsorbOpen(false)}
+          onConfirm={() => {
+            const updates: Record<string, GpsPoint> = {};
+            for (const p of absorbProposals) updates[p.photoId] = p.gps;
+            photosApi.applyGpsMap(updates);
+            setAbsorbOpen(false);
+            setToast(`${absorbProposals.length}장에 위치 흡수 적용 (저장은 GPS 저장)`);
+          }}
+        />
+      )}
+
+      <QuickView photo={quickViewPhoto} open={quickViewOpen} />
 
       <Filmstrip
         photos={photosApi.visiblePhotos}

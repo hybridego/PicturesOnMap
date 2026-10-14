@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   GpxTrack,
@@ -15,6 +15,7 @@ function fromDto(dto: PhotoDto): Photo {
     name: dto.name,
     format: dto.format,
     gps: dto.gps,
+    direction: dto.direction ?? null,
     dirty: false,
     takenAt: dto.takenAt,
     thumbDataUrl: dto.thumbDataUrl,
@@ -72,9 +73,23 @@ export async function pickGpx(): Promise<string | null> {
 }
 
 export async function writeGpsBatch(
-  items: Array<{ path: string; lat: number; lon: number }>,
+  items: Array<{
+    path: string;
+    lat: number;
+    lon: number;
+    direction?: number | null;
+  }>,
+  preserveMtime = true,
 ): Promise<WriteResult[]> {
-  return invoke("write_gps_batch", { items });
+  return invoke("write_gps_batch", {
+    items: items.map((i) => ({
+      path: i.path,
+      lat: i.lat,
+      lon: i.lon,
+      direction: i.direction ?? null,
+    })),
+    preserveMtime,
+  });
 }
 
 export async function loadGpxTrack(path: string): Promise<GpxTrack> {
@@ -93,6 +108,16 @@ export async function matchGpx(
     offsetSeconds,
     maxGapSeconds,
   });
+}
+
+/** Asset URL for high-res preview in Tauri webview. */
+export function photoSrc(path: string): string {
+  try {
+    if (isTauri()) return convertFileSrc(path);
+  } catch {
+    /* fall through */
+  }
+  return path.startsWith("file://") ? path : `file://${path}`;
 }
 
 export function isTauri(): boolean {

@@ -11,6 +11,7 @@ function mergePhotos(existing: Photo[], incoming: Photo[]): Photo[] {
         ...photo,
         id: prev.id,
         gps: prev.dirty ? prev.gps : photo.gps ?? prev.gps,
+        direction: prev.dirty ? prev.direction : photo.direction ?? prev.direction,
         dirty: prev.dirty,
       });
     } else {
@@ -27,6 +28,7 @@ export function usePhotos() {
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [saveProgress, setSaveProgress] = useState<SaveProgress | null>(null);
+  const [gpsClipboard, setGpsClipboard] = useState<GpsPoint | null>(null);
 
   const visiblePhotos = useMemo(() => {
     if (!unplacedOnly) return photos;
@@ -124,50 +126,83 @@ export function usePhotos() {
     [],
   );
 
-  const saveDirtyGps = useCallback(async () => {
-    const targets = photos.filter((p) => p.dirty && p.gps);
-    if (!targets.length) return;
-
-    setSaveProgress({
-      total: targets.length,
-      done: 0,
-      results: [],
-      running: true,
-    });
-
-    const chunkSize = 8;
-    const allResults: WriteResult[] = [];
-    for (let i = 0; i < targets.length; i += chunkSize) {
-      const chunk = targets.slice(i, i + chunkSize);
-      const results = await writeGpsBatch(
-        chunk.map((p) => ({
-          path: p.path,
-          lat: p.gps!.lat,
-          lon: p.gps!.lon,
-        })),
-      );
-      allResults.push(...results);
-      setSaveProgress({
-        total: targets.length,
-        done: Math.min(i + chunkSize, targets.length),
-        results: [...allResults],
-        running: true,
-      });
-    }
-
-    const okPaths = new Set(allResults.filter((r) => r.ok).map((r) => r.path));
+  const setDirectionForId = useCallback((id: string, direction: number) => {
+    const d = ((direction % 360) + 360) % 360;
     setPhotos((prev) =>
       prev.map((p) =>
-        okPaths.has(p.path) ? { ...p, dirty: false } : p,
+        p.id === id && p.gps ? { ...p, direction: d, dirty: true } : p,
       ),
     );
-    setSaveProgress({
-      total: targets.length,
-      done: targets.length,
-      results: allResults,
-      running: false,
-    });
-  }, [photos]);
+  }, []);
+
+  const copyGpsFromSelection = useCallback((): GpsPoint | null => {
+    const tagged = photos.find((p) => selectedIds.has(p.id) && p.gps);
+    if (!tagged?.gps) return null;
+    setGpsClipboard({ ...tagged.gps });
+    return tagged.gps;
+  }, [photos, selectedIds]);
+
+  const pasteGpsToSelection = useCallback((): number => {
+    if (!gpsClipboard || selectedIds.size === 0) return 0;
+    const n = selectedIds.size;
+    const clip = { ...gpsClipboard };
+    setPhotos((prev) =>
+      prev.map((p) =>
+        selectedIds.has(p.id) ? { ...p, gps: clip, dirty: true } : p,
+      ),
+    );
+    return n;
+  }, [gpsClipboard, selectedIds]);
+
+  const saveDirtyGps = useCallback(
+    async (preserveMtime = true) => {
+      const targets = photos.filter((p) => p.dirty && p.gps);
+      if (!targets.length) return;
+
+      setSaveProgress({
+        total: targets.length,
+        done: 0,
+        results: [],
+        running: true,
+      });
+
+      const chunkSize = 8;
+      const allResults: WriteResult[] = [];
+      for (let i = 0; i < targets.length; i += chunkSize) {
+        const chunk = targets.slice(i, i + chunkSize);
+        const results = await writeGpsBatch(
+          chunk.map((p) => ({
+            path: p.path,
+            lat: p.gps!.lat,
+            lon: p.gps!.lon,
+            direction: p.direction,
+          })),
+          preserveMtime,
+        );
+        allResults.push(...results);
+        setSaveProgress({
+          total: targets.length,
+          done: Math.min(i + chunkSize, targets.length),
+          results: [...allResults],
+          running: true,
+        });
+      }
+
+      const okPaths = new Set(allResults.filter((r) => r.ok).map((r) => r.path));
+      setPhotos((prev) =>
+        prev.map((p) =>
+          okPaths.has(p.path) ? { ...p, dirty: false } : p,
+        ),
+      );
+      setSaveProgress({
+        total: targets.length,
+        done: targets.length,
+        results: allResults,
+        running: false,
+      });
+    },
+    [photos],
+  );
 
   return {
     photos,
@@ -183,6 +218,7 @@ export function usePhotos() {
     dirtyCount,
     saveProgress,
     setSaveProgress,
+    gpsClipboard,
     importFromPaths,
     selectPhoto,
     selectMany,
@@ -190,6 +226,9 @@ export function usePhotos() {
     placeSelectedAt,
     placeIdsAt,
     applyGpsMap,
+    setDirectionForId,
+    copyGpsFromSelection,
+    pasteGpsToSelection,
     saveDirtyGps,
   };
 }

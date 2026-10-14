@@ -1,4 +1,4 @@
-import type { BaseMapMode } from "../lib/types";
+import type { AppSettings, BaseMapMode } from "../lib/types";
 
 type Props = {
   baseMap: BaseMapMode;
@@ -9,6 +9,9 @@ type Props = {
   onOpenFiles: () => void;
   onOpenFolder: () => void;
   onOpenGpx: () => void;
+  onOpenAbsorb: () => void;
+  settings: AppSettings;
+  onSettingsChange: (patch: Partial<AppSettings>) => void;
   searchSlot: React.ReactNode;
 };
 
@@ -21,6 +24,9 @@ export function Header({
   onOpenFiles,
   onOpenFolder,
   onOpenGpx,
+  onOpenAbsorb,
+  settings,
+  onSettingsChange,
   searchSlot,
 }: Props) {
   return (
@@ -36,12 +42,15 @@ export function Header({
         </div>
       </div>
 
-      <div className="pointer-events-auto pom-fade-up flex flex-1 justify-center px-2" style={{ animationDelay: "60ms" }}>
+      <div
+        className="pointer-events-auto pom-fade-up flex flex-1 justify-center px-2"
+        style={{ animationDelay: "60ms" }}
+      >
         {searchSlot}
       </div>
 
       <div
-        className="pointer-events-auto pom-fade-up flex items-center gap-2"
+        className="pointer-events-auto pom-fade-up flex flex-wrap items-center justify-end gap-2"
         style={{ animationDelay: "120ms" }}
       >
         <div className="flex overflow-hidden rounded-full border border-[var(--pom-line)] bg-white/90 shadow-[var(--pom-shadow)] backdrop-blur">
@@ -63,9 +72,17 @@ export function Header({
           </button>
           <button
             type="button"
+            onClick={onOpenAbsorb}
+            className="border-l border-[var(--pom-line)] px-3 py-2 text-sm text-[var(--pom-muted)] hover:bg-[var(--pom-accent-soft)] hover:text-[var(--pom-ink)]"
+            title="스마트폰 GPS를 카메라 사진에 흡수"
+          >
+            위치흡수
+          </button>
+          <button
+            type="button"
             onClick={onOpenGpx}
             className="border-l border-[var(--pom-line)] px-3 py-2 text-sm text-[var(--pom-muted)] hover:bg-[var(--pom-accent-soft)] hover:text-[var(--pom-ink)]"
-            title="GPX 트랙 맞추기 (3차)"
+            title="GPX 트랙 맞추기"
           >
             GPX
           </button>
@@ -95,6 +112,44 @@ export function Header({
             );
           })}
         </div>
+
+        <label
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-2 text-xs shadow-[var(--pom-shadow)] backdrop-blur ${
+            settings.showBreadcrumb
+              ? "border-[var(--pom-accent)] bg-[var(--pom-accent-soft)] text-[var(--pom-accent-strong)]"
+              : "border-[var(--pom-line)] bg-white/90 text-[var(--pom-muted)]"
+          }`}
+          title="촬영 시각 순으로 핀을 점선으로 연결"
+        >
+          <input
+            type="checkbox"
+            className="sr-only"
+            checked={settings.showBreadcrumb}
+            onChange={(e) =>
+              onSettingsChange({ showBreadcrumb: e.target.checked })
+            }
+          />
+          경로
+        </label>
+
+        <label
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-2 text-xs shadow-[var(--pom-shadow)] backdrop-blur ${
+            settings.preserveMtime
+              ? "border-[var(--pom-accent)] bg-[var(--pom-accent-soft)] text-[var(--pom-accent-strong)]"
+              : "border-[var(--pom-line)] bg-white/90 text-[var(--pom-muted)]"
+          }`}
+          title="ExifTool -P: 저장 시 원본 파일 수정 시각 보존 (클라우드/NAS 정렬)"
+        >
+          <input
+            type="checkbox"
+            className="sr-only"
+            checked={settings.preserveMtime}
+            onChange={(e) =>
+              onSettingsChange({ preserveMtime: e.target.checked })
+            }
+          />
+          mtime 보존
+        </label>
 
         <button
           type="button"

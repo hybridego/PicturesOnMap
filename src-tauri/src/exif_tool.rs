@@ -16,6 +16,8 @@ struct ExifToolRow {
     gps_latitude: Option<f64>,
     #[serde(rename = "GPSLongitude")]
     gps_longitude: Option<f64>,
+    #[serde(rename = "GPSImgDirection")]
+    gps_img_direction: Option<f64>,
     #[serde(rename = "DateTimeOriginal")]
     date_time_original: Option<String>,
     #[serde(rename = "CreateDate")]
@@ -27,9 +29,11 @@ struct ExifToolRow {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExifMeta {
     pub gps: Option<GpsPoint>,
     pub taken_at: Option<String>,
+    pub direction: Option<f64>,
 }
 
 pub fn exiftool_available() -> bool {
@@ -47,6 +51,7 @@ pub fn read_meta(path: &Path) -> Result<ExifMeta, String> {
             "-json",
             "-GPSLatitude",
             "-GPSLongitude",
+            "-GPSImgDirection",
             "-DateTimeOriginal",
             "-CreateDate",
             "-FileModifyDate",
@@ -78,18 +83,36 @@ pub fn read_meta(path: &Path) -> Result<ExifMeta, String> {
         _ => None,
     };
 
+    let direction = row.gps_img_direction.filter(|d| (0.0..360.0).contains(d));
+
     let taken_at = row
         .date_time_original
         .or(row.create_date)
         .or(row.file_modify_date);
 
     let _ = row.source_file;
-    Ok(ExifMeta { gps, taken_at })
+    Ok(ExifMeta {
+        gps,
+        taken_at,
+        direction,
+    })
 }
 
-pub fn write_gps(path: &Path, lat: f64, lon: f64) -> Result<(), String> {
+/// Write GPS (+ optional compass direction). `preserve_mtime` maps to ExifTool `-P`.
+pub fn write_gps(
+    path: &Path,
+    lat: f64,
+    lon: f64,
+    direction: Option<f64>,
+    preserve_mtime: bool,
+) -> Result<(), String> {
     if !(lat.abs() <= 90.0 && lon.abs() <= 180.0) {
         return Err("위도/경도 범위가 올바르지 않습니다".into());
+    }
+    if let Some(d) = direction {
+        if !(0.0..360.0).contains(&d) {
+            return Err("촬영 방향은 0–360° 범위여야 합니다".into());
+        }
     }
 
     let lat_ref = if lat >= 0.0 { "N" } else { "S" };
@@ -97,16 +120,24 @@ pub fn write_gps(path: &Path, lat: f64, lon: f64) -> Result<(), String> {
     let lat_abs = lat.abs().to_string();
     let lon_abs = lon.abs().to_string();
 
+    let mut args: Vec<String> = Vec::new();
+    if preserve_mtime {
+        args.push("-P".into());
+    }
+    args.push("-overwrite_original".into());
+    args.push(format!("-GPSLatitude={lat_abs}"));
+    args.push(format!("-GPSLatitudeRef={lat_ref}"));
+    args.push(format!("-GPSLongitude={lon_abs}"));
+    args.push(format!("-GPSLongitudeRef={lon_ref}"));
+    args.push("-GPSAltitude=".into());
+    args.push("-GPSAltitudeRef=".into());
+    if let Some(d) = direction {
+        args.push(format!("-GPSImgDirection={d}"));
+        args.push("-GPSImgDirectionRef=T".into());
+    }
+
     let output = Command::new("exiftool")
-        .args([
-            "-overwrite_original",
-            &format!("-GPSLatitude={lat_abs}"),
-            &format!("-GPSLatitudeRef={lat_ref}"),
-            &format!("-GPSLongitude={lon_abs}"),
-            &format!("-GPSLongitudeRef={lon_ref}"),
-            "-GPSAltitude=",
-            "-GPSAltitudeRef=",
-        ])
+        .args(&args)
         .arg(path)
         .output()
         .map_err(|e| format!("exiftool 실행 실패: {e}"))?;

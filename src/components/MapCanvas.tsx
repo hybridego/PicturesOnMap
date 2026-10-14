@@ -11,15 +11,16 @@ type Props = {
   baseMap: BaseMapMode;
   flyToRequest: { gps: GpsPoint; nonce: number } | null;
   placing: boolean;
+  showBreadcrumb: boolean;
   onMapClick: (gps: GpsPoint) => void;
   onClusterClick: (ids: string[]) => void;
   onPinClick: (id: string, additive: boolean) => void;
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
+  onDirectionChange: (id: string, degrees: number) => void;
 };
 
 function isAppleWebKitTauri(): boolean {
   if (!isTauri() || typeof navigator === "undefined") return false;
-  // Tauri on macOS uses WKWebView; MapLibre vector/WebGL path often paints blank gray.
   const ua = navigator.userAgent || "";
   const platform = (navigator as Navigator & { userAgentData?: { platform?: string } })
     .userAgentData?.platform;
@@ -32,8 +33,7 @@ export function MapCanvas(props: Props) {
   );
 
   useEffect(() => {
-    // macOS Tauri WKWebView: prefer Leaflet (DOM tiles) — MapLibre often reports
-    // working WebGL then never paints tiles (solid gray). Linux/Windows keep MapLibre.
+    // macOS Tauri WKWebView: prefer Leaflet (DOM tiles).
     if (isAppleWebKitTauri()) {
       setMode("fallback");
       return;
@@ -58,13 +58,15 @@ export function MapCanvas(props: Props) {
           baseMap={props.baseMap}
           flyToRequest={props.flyToRequest}
           placing={props.placing}
+          showBreadcrumb={props.showBreadcrumb}
           onMapClick={props.onMapClick}
           onPinClick={props.onPinClick}
           onDropPhotos={props.onDropPhotos}
+          onDirectionChange={props.onDirectionChange}
         />
         {isAppleWebKitTauri() ? null : (
           <div className="pointer-events-none absolute bottom-40 left-4 z-10 rounded-full border border-[var(--pom-line)] bg-white/90 px-2.5 py-1 text-[10px] text-[var(--pom-muted)] shadow">
-            WebGL 불가 → DOM 타일 폴백 (클러스터는 MapLibre 경로)
+            WebGL 불가 → DOM 타일 폴백
           </div>
         )}
       </>

@@ -9,6 +9,8 @@ export type Photo = {
   name: string;
   format: string;
   gps: GpsPoint | null;
+  /** Compass bearing degrees 0–360 (True), optional */
+  direction: number | null;
   /** Session placement not yet written to disk */
   dirty: boolean;
   takenAt: string | null;
@@ -23,6 +25,7 @@ export type PhotoDto = {
   format: string;
   gps: GpsPoint | null;
   takenAt: string | null;
+  direction?: number | null;
   thumbDataUrl: string | null;
   thumbError: string | null;
 };
@@ -54,4 +57,23 @@ export type MatchSuggestion = {
   gps: GpsPoint | null;
   matched: boolean;
   message: string | null;
+};
+
+export type AbsorbMode = "nearest" | "interpolate";
+
+export type AbsorbProposal = {
+  photoId: string;
+  photoName: string;
+  takenAt: string | null;
+  gps: GpsPoint;
+  mode: AbsorbMode;
+  message: string;
+  donorIds: string[];
+};
+
+export type AppSettings = {
+  /** ExifTool -P — preserve file mtime on write (default true) */
+  preserveMtime: boolean;
+  showBreadcrumb: boolean;
+  absorbWindowMinutes: number;
 };

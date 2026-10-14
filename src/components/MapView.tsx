@@ -6,6 +6,8 @@ import maplibregl, {
 } from "maplibre-gl";
 import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
 import { styleForBaseMap } from "../lib/mapStyles";
+import { breadcrumbCoords } from "../lib/timeAbsorb";
+import { bearingBetween, fovWedgeRing } from "../lib/directionWedge";
 
 type Props = {
   photos: Photo[];
@@ -13,10 +15,12 @@ type Props = {
   baseMap: BaseMapMode;
   flyToRequest: { gps: GpsPoint; nonce: number } | null;
   placing: boolean;
+  showBreadcrumb: boolean;
   onMapClick: (gps: GpsPoint) => void;
   onClusterClick: (ids: string[]) => void;
   onPinClick: (id: string, additive: boolean) => void;
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
+  onDirectionChange: (id: string, degrees: number) => void;
   onFatalMapError?: () => void;
 };
 
@@ -60,10 +64,12 @@ export function MapView({
   baseMap,
   flyToRequest,
   placing,
+  showBreadcrumb,
   onMapClick,
   onClusterClick,
   onPinClick,
   onDropPhotos,
+  onDirectionChange,
   onFatalMapError,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -75,20 +81,21 @@ export function MapView({
   const onClusterClickRef = useRef(onClusterClick);
   const onPinClickRef = useRef(onPinClick);
   const onDropPhotosRef = useRef(onDropPhotos);
+  const onDirectionChangeRef = useRef(onDirectionChange);
   const onFatalMapErrorRef = useRef(onFatalMapError);
   const placingRef = useRef(placing);
-  const selectedIdsRef = useRef(selectedIds);
   const styleReadyRef = useRef(false);
   const fatalFiredRef = useRef(false);
+  const dragOriginRef = useRef<globalThis.Map<string, GpsPoint>>(new globalThis.Map());
 
   useEffect(() => {
     onMapClickRef.current = onMapClick;
     onClusterClickRef.current = onClusterClick;
     onPinClickRef.current = onPinClick;
     onDropPhotosRef.current = onDropPhotos;
+    onDirectionChangeRef.current = onDirectionChange;
     onFatalMapErrorRef.current = onFatalMapError;
     placingRef.current = placing;
-    selectedIdsRef.current = selectedIds;
   });
 
   useEffect(() => {
@@ -117,11 +124,9 @@ export function MapView({
       const err = e.error as Error | undefined;
       const msg = String(err?.message ?? err ?? e);
       console.warn("[MapView]", msg);
-      // Style/source/tile failures used to be ignored → solid gray on macOS WKWebView.
       if (isFatalMapError(msg)) fireFatal();
     });
 
-    // If style never becomes ready, fall back (classic blank-gray MapLibre case).
     const watchdog = window.setTimeout(() => {
       if (!styleReadyRef.current) {
         console.warn("[MapView] style load timeout → Leaflet fallback");
@@ -133,7 +138,7 @@ export function MapView({
       styleReadyRef.current = true;
       window.clearTimeout(watchdog);
       ensurePhotoLayers(map);
-      // Layout often settles after first paint in Tauri webviews.
+      ensureOverlayLayers(map);
       map.resize();
     });
 
@@ -143,9 +148,7 @@ export function MapView({
 
     const ro =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => {
-            map.resize();
-          })
+        ? new ResizeObserver(() => map.resize())
         : null;
     if (containerRef.current) ro?.observe(containerRef.current);
     const resizeTimers = [50, 200, 600].map((ms) =>
@@ -217,6 +220,7 @@ export function MapView({
       map.setStyle(style as never);
       map.once("styledata", () => {
         ensurePhotoLayers(map);
+        ensureOverlayLayers(map);
         map.jumpTo({ center, zoom });
         map.resize();
         styleReadyRef.current = true;
@@ -224,7 +228,7 @@ export function MapView({
     };
     if (map.isStyleLoaded()) apply();
     else map.once("load", apply);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only remap when basemap flips
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseMap]);
 
   useEffect(() => {
@@ -235,24 +239,37 @@ export function MapView({
       if (source) {
         source.setData(toFeatureCollection(photos, selectedIds) as never);
       }
-      syncHtmlMarkers(map, photos, selectedIds, markersRef.current, (id, additive) =>
-        onPinClickRef.current(id, additive),
+      syncHtmlMarkers(
+        map,
+        photos,
+        selectedIds,
+        markersRef.current,
+        dragOriginRef.current,
+        (id, additive) => onPinClickRef.current(id, additive),
+        (id, deg) => onDirectionChangeRef.current(id, deg),
       );
+      syncOverlays(map, photos, showBreadcrumb);
     };
-    const refreshMarkerVisibility = () => {
-      syncHtmlMarkers(map, photos, selectedIds, markersRef.current, (id, additive) =>
-        onPinClickRef.current(id, additive),
+    const refresh = () => {
+      syncHtmlMarkers(
+        map,
+        photos,
+        selectedIds,
+        markersRef.current,
+        dragOriginRef.current,
+        (id, additive) => onPinClickRef.current(id, additive),
+        (id, deg) => onDirectionChangeRef.current(id, deg),
       );
     };
     if (map.isStyleLoaded() && map.getSource("photos")) pushData();
     else map.once("idle", pushData);
-    map.on("moveend", refreshMarkerVisibility);
-    map.on("zoomend", refreshMarkerVisibility);
+    map.on("moveend", refresh);
+    map.on("zoomend", refresh);
     return () => {
-      map.off("moveend", refreshMarkerVisibility);
-      map.off("zoomend", refreshMarkerVisibility);
+      map.off("moveend", refresh);
+      map.off("zoomend", refresh);
     };
-  }, [photos, selectedIds]);
+  }, [photos, selectedIds, showBreadcrumb]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -310,7 +327,6 @@ function ensurePhotoLayers(map: MlMap) {
     clusterMaxZoom: 14,
     clusterRadius: 52,
   });
-
   map.addLayer({
     id: "clusters",
     type: "circle",
@@ -324,7 +340,6 @@ function ensurePhotoLayers(map: MlMap) {
       "circle-stroke-color": "#ffffff",
     },
   });
-
   map.addLayer({
     id: "cluster-count",
     type: "symbol",
@@ -336,17 +351,93 @@ function ensurePhotoLayers(map: MlMap) {
     },
     paint: { "text-color": "#ffffff" },
   });
-
   map.addLayer({
     id: "unclustered-hit",
     type: "circle",
     source: "photos",
     filter: ["!", ["has", "point_count"]],
-    paint: {
-      "circle-radius": 22,
-      "circle-opacity": 0,
-    },
+    paint: { "circle-radius": 22, "circle-opacity": 0 },
   });
+}
+
+function ensureOverlayLayers(map: MlMap) {
+  if (!map.getSource("breadcrumb")) {
+    map.addSource("breadcrumb", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    map.addLayer({
+      id: "breadcrumb-line",
+      type: "line",
+      source: "breadcrumb",
+      paint: {
+        "line-color": "#2f9e9a",
+        "line-width": 2,
+        "line-opacity": 0.75,
+        "line-dasharray": [1.2, 1.6],
+      },
+    });
+  }
+  if (!map.getSource("fov")) {
+    map.addSource("fov", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    map.addLayer({
+      id: "fov-fill",
+      type: "fill",
+      source: "fov",
+      paint: {
+        "fill-color": "#2f9e9a",
+        "fill-opacity": 0.18,
+      },
+    });
+    map.addLayer({
+      id: "fov-line",
+      type: "line",
+      source: "fov",
+      paint: {
+        "line-color": "#2f9e9a",
+        "line-width": 1,
+        "line-opacity": 0.55,
+      },
+    });
+  }
+}
+
+function syncOverlays(map: MlMap, photos: Photo[], showBreadcrumb: boolean) {
+  ensureOverlayLayers(map);
+  const trail = breadcrumbCoords(photos);
+  const breadcrumb = map.getSource("breadcrumb") as GeoJSONSource | undefined;
+  breadcrumb?.setData({
+    type: "FeatureCollection",
+    features:
+      showBreadcrumb && trail.length >= 2
+        ? [
+            {
+              type: "Feature",
+              properties: {},
+              geometry: {
+                type: "LineString",
+                coordinates: trail.map((c) => [c.lon, c.lat]),
+              },
+            },
+          ]
+        : [],
+  } as never);
+
+  const fov = map.getSource("fov") as GeoJSONSource | undefined;
+  const features = photos
+    .filter((p) => p.gps && p.direction != null)
+    .map((p) => ({
+      type: "Feature" as const,
+      properties: { id: p.id },
+      geometry: {
+        type: "Polygon" as const,
+        coordinates: [fovWedgeRing(p.gps!, p.direction!)],
+      },
+    }));
+  fov?.setData({ type: "FeatureCollection", features } as never);
 }
 
 function syncHtmlMarkers(
@@ -354,7 +445,9 @@ function syncHtmlMarkers(
   photos: Photo[],
   selectedIds: Set<string>,
   markers: globalThis.Map<string, maplibregl.Marker>,
+  dragOrigins: globalThis.Map<string, GpsPoint>,
   onPinClick: (id: string, additive: boolean) => void,
+  onDirectionChange: (id: string, degrees: number) => void,
 ) {
   const placed = photos.filter((p) => p.gps);
   const keep = new Set(placed.map((p) => p.id));
@@ -385,16 +478,38 @@ function syncHtmlMarkers(
       el.type = "button";
       el.className = "pom-pin";
       el.style.cssText =
-        "border:0;background:transparent;padding:0;cursor:pointer;filter:drop-shadow(0 8px 16px rgba(26,35,48,.18));";
+        "border:0;background:transparent;padding:0;cursor:grab;filter:drop-shadow(0 8px 16px rgba(26,35,48,.18));";
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         onPinClick(photo.id, ev.metaKey || ev.ctrlKey);
       });
-      marker = new maplibregl.Marker({ element: el, anchor: "bottom" })
+      marker = new maplibregl.Marker({
+        element: el,
+        anchor: "bottom",
+        draggable: true,
+      })
         .setLngLat([photo.gps!.lon, photo.gps!.lat])
         .addTo(map);
+      marker.on("dragstart", () => {
+        const ll = marker!.getLngLat();
+        dragOrigins.set(photo.id, { lat: ll.lat, lon: ll.lng });
+      });
+      marker.on("drag", () => {
+        const origin = dragOrigins.get(photo.id);
+        const ll = marker!.getLngLat();
+        if (!origin) return;
+        onDirectionChange(
+          photo.id,
+          bearingBetween(origin, { lat: ll.lat, lon: ll.lng }),
+        );
+      });
+      marker.on("dragend", () => {
+        const origin = dragOrigins.get(photo.id);
+        if (origin) marker!.setLngLat([origin.lon, origin.lat]);
+        dragOrigins.delete(photo.id);
+      });
       markers.set(photo.id, marker);
-    } else {
+    } else if (!dragOrigins.has(photo.id)) {
       marker.setLngLat([photo.gps!.lon, photo.gps!.lat]);
     }
 

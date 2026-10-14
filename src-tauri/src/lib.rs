@@ -15,6 +15,8 @@ struct WriteItem {
     path: String,
     lat: f64,
     lon: f64,
+    #[serde(default)]
+    direction: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -39,14 +41,24 @@ fn import_photos(paths: Vec<String>) -> Result<Vec<PhotoInfo>, String> {
 }
 
 #[tauri::command]
-fn write_gps_batch(items: Vec<WriteItem>) -> Result<Vec<WriteResult>, String> {
+fn write_gps_batch(
+    items: Vec<WriteItem>,
+    preserve_mtime: Option<bool>,
+) -> Result<Vec<WriteResult>, String> {
     if items.is_empty() {
         return Err("저장할 항목이 없습니다".into());
     }
+    let preserve = preserve_mtime.unwrap_or(true);
     let mut results = Vec::with_capacity(items.len());
     for item in items {
         let path = PathBuf::from(&item.path);
-        let res = exif_tool::write_gps(&path, item.lat, item.lon);
+        let res = exif_tool::write_gps(
+            &path,
+            item.lat,
+            item.lon,
+            item.direction,
+            preserve,
+        );
         results.push(WriteResult {
             path: item.path,
             ok: res.is_ok(),

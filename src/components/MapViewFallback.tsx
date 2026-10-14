@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { breadcrumbCoords } from "../lib/timeAbsorb";
+import { bearingBetween, fovWedgeLatLngs } from "../lib/directionWedge";
 import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
 
 type Props = {
@@ -9,15 +11,15 @@ type Props = {
   baseMap: BaseMapMode;
   flyToRequest: { gps: GpsPoint; nonce: number } | null;
   placing: boolean;
+  showBreadcrumb: boolean;
   onMapClick: (gps: GpsPoint) => void;
   onPinClick: (id: string, additive: boolean) => void;
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
+  onDirectionChange: (id: string, degrees: number) => void;
 };
 
-/** CARTO light — reliable raster tiles in Tauri WKWebView (OSM CDN often blocks). */
 const STREET_URL =
   "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png";
-/** Esri World Imagery — z/y/x order; attribution required (see README). */
 const SAT_URL =
   "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 
@@ -39,34 +41,37 @@ function layerFor(mode: BaseMapMode): L.TileLayer {
   });
 }
 
-/**
- * DOM/CSS-tile path — primary on macOS Tauri (WKWebView), fallback elsewhere
- * when WebGL/MapLibre fails.
- */
 export function MapViewFallback({
   photos,
   selectedIds,
   baseMap,
   flyToRequest,
   placing,
+  showBreadcrumb,
   onMapClick,
   onPinClick,
   onDropPhotos,
+  onDirectionChange,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.TileLayer | null>(null);
   const markersRef = useRef<Map<string, L.Marker>>(new Map());
+  const trailRef = useRef<L.Polyline | null>(null);
+  const wedgesRef = useRef<Map<string, L.Polygon>>(new Map());
   const baseMapRef = useRef<BaseMapMode | null>(null);
   const onMapClickRef = useRef(onMapClick);
   const onPinClickRef = useRef(onPinClick);
   const onDropPhotosRef = useRef(onDropPhotos);
+  const onDirectionChangeRef = useRef(onDirectionChange);
   const placingRef = useRef(placing);
+  const dragOriginRef = useRef<Map<string, GpsPoint>>(new Map());
 
   useEffect(() => {
     onMapClickRef.current = onMapClick;
     onPinClickRef.current = onPinClick;
     onDropPhotosRef.current = onDropPhotos;
+    onDirectionChangeRef.current = onDirectionChange;
     placingRef.current = placing;
   });
 
@@ -88,7 +93,6 @@ export function MapViewFallback({
     });
     mapRef.current = map;
 
-    // Container often lays out after first paint in Tauri webview.
     const invalidate = () => map.invalidateSize({ pan: false });
     requestAnimationFrame(invalidate);
     const timers = [50, 200, 500, 1200].map((ms) =>
@@ -117,9 +121,7 @@ export function MapViewFallback({
       map.invalidateSize();
       return;
     }
-    if (layerRef.current) {
-      map.removeLayer(layerRef.current);
-    }
+    if (layerRef.current) map.removeLayer(layerRef.current);
     const next = layerFor(baseMap);
     next.addTo(map);
     layerRef.current = next;
@@ -135,6 +137,8 @@ export function MapViewFallback({
       if (!keep.has(id)) {
         m.remove();
         markersRef.current.delete(id);
+        wedgesRef.current.get(id)?.remove();
+        wedgesRef.current.delete(id);
       }
     }
     for (const photo of photos) {
@@ -153,19 +157,85 @@ export function MapViewFallback({
         iconAnchor: [24, 48],
       });
       if (!marker) {
-        marker = L.marker([photo.gps.lat, photo.gps.lon], { icon }).addTo(map);
+        marker = L.marker([photo.gps.lat, photo.gps.lon], {
+          icon,
+          draggable: true,
+        }).addTo(map);
         marker.on("click", (e) => {
           L.DomEvent.stopPropagation(e);
           const oe = e.originalEvent as MouseEvent;
           onPinClickRef.current(photo.id, oe.metaKey || oe.ctrlKey);
         });
+        marker.on("dragstart", () => {
+          const ll = marker!.getLatLng();
+          dragOriginRef.current.set(photo.id, { lat: ll.lat, lon: ll.lng });
+        });
+        marker.on("drag", () => {
+          const origin = dragOriginRef.current.get(photo.id);
+          const ll = marker!.getLatLng();
+          if (!origin) return;
+          // Drag away from pin = set look direction (FOV wedge), pin snaps back
+          const bearing = bearingBetween(origin, {
+            lat: ll.lat,
+            lon: ll.lng,
+          });
+          onDirectionChangeRef.current(photo.id, bearing);
+        });
+        marker.on("dragend", () => {
+          const origin = dragOriginRef.current.get(photo.id);
+          if (origin) marker!.setLatLng([origin.lat, origin.lon]);
+          dragOriginRef.current.delete(photo.id);
+        });
         markersRef.current.set(photo.id, marker);
       } else {
-        marker.setLatLng([photo.gps.lat, photo.gps.lon]);
+        const dragging = dragOriginRef.current.has(photo.id);
+        if (!dragging) marker.setLatLng([photo.gps.lat, photo.gps.lon]);
         marker.setIcon(icon);
+      }
+
+      // FOV wedge when direction set
+      const existing = wedgesRef.current.get(photo.id);
+      if (photo.direction != null) {
+        const latlngs = fovWedgeLatLngs(photo.gps, photo.direction);
+        if (existing) {
+          existing.setLatLngs(latlngs);
+        } else {
+          const poly = L.polygon(latlngs, {
+            color: "#2f9e9a",
+            weight: 1,
+            fillColor: "#2f9e9a",
+            fillOpacity: 0.18,
+            interactive: false,
+          }).addTo(map);
+          wedgesRef.current.set(photo.id, poly);
+        }
+      } else if (existing) {
+        existing.remove();
+        wedgesRef.current.delete(photo.id);
       }
     }
   }, [photos, selectedIds]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    trailRef.current?.remove();
+    trailRef.current = null;
+    if (!showBreadcrumb) return;
+    const coords = breadcrumbCoords(photos);
+    if (coords.length < 2) return;
+    trailRef.current = L.polyline(
+      coords.map((c) => [c.lat, c.lon] as [number, number]),
+      {
+        color: "#2f9e9a",
+        weight: 2,
+        opacity: 0.75,
+        dashArray: "6 8",
+        lineCap: "round",
+        interactive: false,
+      },
+    ).addTo(map);
+  }, [photos, showBreadcrumb]);
 
   useEffect(() => {
     const map = mapRef.current;

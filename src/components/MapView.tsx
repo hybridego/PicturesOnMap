@@ -5,7 +5,7 @@ import maplibregl, {
   type MapMouseEvent,
 } from "maplibre-gl";
 import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
-import { STREET_STYLE, satelliteStyle } from "../lib/mapStyles";
+import { styleForBaseMap } from "../lib/mapStyles";
 
 type Props = {
   photos: Photo[];
@@ -48,6 +48,12 @@ function toFeatureCollection(photos: Photo[], selectedIds: Set<string>) {
   };
 }
 
+function isFatalMapError(msg: string): boolean {
+  return /webgl|context|shader|framebuffer|ajax|fetch|network|failed to fetch|load.*style|style.*load|source.*error|tile.*error|abort/i.test(
+    msg,
+  );
+}
+
 export function MapView({
   photos,
   selectedIds,
@@ -72,6 +78,8 @@ export function MapView({
   const onFatalMapErrorRef = useRef(onFatalMapError);
   const placingRef = useRef(placing);
   const selectedIdsRef = useRef(selectedIds);
+  const styleReadyRef = useRef(false);
+  const fatalFiredRef = useRef(false);
 
   useEffect(() => {
     onMapClickRef.current = onMapClick;
@@ -86,81 +94,63 @@ export function MapView({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
+    const fireFatal = () => {
+      if (fatalFiredRef.current) return;
+      fatalFiredRef.current = true;
+      onFatalMapErrorRef.current?.();
+    };
+
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: STREET_STYLE,
+      style: styleForBaseMap("map"),
       center: [127.0, 36.5],
       zoom: 6.2,
       attributionControl: { compact: true },
     });
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "top-right");
+    map.addControl(
+      new maplibregl.NavigationControl({ visualizePitch: false }),
+      "top-right",
+    );
     mapRef.current = map;
 
     map.on("error", (e) => {
-      const msg = String(e.error ?? e);
-      if (/webgl|context|shader|framebuffer/i.test(msg)) {
-        onFatalMapErrorRef.current?.();
-      }
+      const err = e.error as Error | undefined;
+      const msg = String(err?.message ?? err ?? e);
+      console.warn("[MapView]", msg);
+      // Style/source/tile failures used to be ignored → solid gray on macOS WKWebView.
+      if (isFatalMapError(msg)) fireFatal();
     });
+
+    // If style never becomes ready, fall back (classic blank-gray MapLibre case).
+    const watchdog = window.setTimeout(() => {
+      if (!styleReadyRef.current) {
+        console.warn("[MapView] style load timeout → Leaflet fallback");
+        fireFatal();
+      }
+    }, 5000);
 
     map.on("load", () => {
-      map.addSource("photos", {
-        type: "geojson",
-        data: toFeatureCollection([], new Set()),
-        cluster: true,
-        clusterMaxZoom: 14,
-        clusterRadius: 52,
-      });
-
-      map.addLayer({
-        id: "clusters",
-        type: "circle",
-        source: "photos",
-        filter: ["has", "point_count"],
-        paint: {
-          "circle-color": "#2f9e9a",
-          "circle-radius": [
-            "step",
-            ["get", "point_count"],
-            18,
-            10,
-            22,
-            30,
-            28,
-          ],
-          "circle-opacity": 0.92,
-          "circle-stroke-width": 3,
-          "circle-stroke-color": "#ffffff",
-        },
-      });
-
-      map.addLayer({
-        id: "cluster-count",
-        type: "symbol",
-        source: "photos",
-        filter: ["has", "point_count"],
-        layout: {
-          "text-field": "{point_count_abbreviated}",
-          "text-size": 13,
-          "text-font": ["Noto Sans Regular"],
-        },
-        paint: {
-          "text-color": "#ffffff",
-        },
-      });
-
-      // Invisible hit layer for unclustered points — visual pins are HTML markers
-      map.addLayer({
-        id: "unclustered-hit",
-        type: "circle",
-        source: "photos",
-        filter: ["!", ["has", "point_count"]],
-        paint: {
-          "circle-radius": 22,
-          "circle-opacity": 0,
-        },
-      });
+      styleReadyRef.current = true;
+      window.clearTimeout(watchdog);
+      ensurePhotoLayers(map);
+      // Layout often settles after first paint in Tauri webviews.
+      map.resize();
     });
+
+    map.on("idle", () => {
+      styleReadyRef.current = true;
+    });
+
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            map.resize();
+          })
+        : null;
+    if (containerRef.current) ro?.observe(containerRef.current);
+    const resizeTimers = [50, 200, 600].map((ms) =>
+      window.setTimeout(() => map.resize(), ms),
+    );
 
     map.on("click", "clusters", async (e) => {
       const feature = e.features?.[0];
@@ -175,17 +165,22 @@ export function MapView({
     });
 
     map.on("click", "unclustered-hit", (e) => {
-      const feats = (e as MapMouseEvent & { features?: Array<{ properties?: { id?: string } }> })
-        .features;
+      const feats = (
+        e as MapMouseEvent & {
+          features?: Array<{ properties?: { id?: string } }>;
+        }
+      ).features;
       const id = feats?.[0]?.properties?.id;
       if (!id) return;
       e.originalEvent.stopPropagation();
-      onPinClickRef.current(id, e.originalEvent.metaKey || e.originalEvent.ctrlKey);
+      onPinClickRef.current(
+        id,
+        e.originalEvent.metaKey || e.originalEvent.ctrlKey,
+      );
     });
 
     map.on("click", (e) => {
       if (!placingRef.current) return;
-      // Ignore clicks that hit a feature layer handled above
       const hits = map.queryRenderedFeatures(e.point, {
         layers: ["clusters", "unclustered-hit"].filter((id) => map.getLayer(id)),
       });
@@ -201,6 +196,9 @@ export function MapView({
     });
 
     return () => {
+      window.clearTimeout(watchdog);
+      resizeTimers.forEach((t) => window.clearTimeout(t));
+      ro?.disconnect();
       markersRef.current.forEach((m) => m.remove());
       markersRef.current.clear();
       map.remove();
@@ -210,55 +208,18 @@ export function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || fatalFiredRef.current) return;
     const apply = () => {
-      const style = baseMap === "map" ? STREET_STYLE : satelliteStyle();
+      const style = styleForBaseMap(baseMap);
       const center = map.getCenter();
       const zoom = map.getZoom();
+      styleReadyRef.current = false;
       map.setStyle(style as never);
       map.once("styledata", () => {
-        // Re-add sources/layers after style swap
-        if (!map.getSource("photos")) {
-          map.addSource("photos", {
-            type: "geojson",
-            data: toFeatureCollection(photos, selectedIds),
-            cluster: true,
-            clusterMaxZoom: 14,
-            clusterRadius: 52,
-          });
-          map.addLayer({
-            id: "clusters",
-            type: "circle",
-            source: "photos",
-            filter: ["has", "point_count"],
-            paint: {
-              "circle-color": "#2f9e9a",
-              "circle-radius": ["step", ["get", "point_count"], 18, 10, 22, 30, 28],
-              "circle-opacity": 0.92,
-              "circle-stroke-width": 3,
-              "circle-stroke-color": "#ffffff",
-            },
-          });
-          map.addLayer({
-            id: "cluster-count",
-            type: "symbol",
-            source: "photos",
-            filter: ["has", "point_count"],
-            layout: {
-              "text-field": "{point_count_abbreviated}",
-              "text-size": 13,
-            },
-            paint: { "text-color": "#ffffff" },
-          });
-          map.addLayer({
-            id: "unclustered-hit",
-            type: "circle",
-            source: "photos",
-            filter: ["!", ["has", "point_count"]],
-            paint: { "circle-radius": 22, "circle-opacity": 0 },
-          });
-        }
+        ensurePhotoLayers(map);
         map.jumpTo({ center, zoom });
+        map.resize();
+        styleReadyRef.current = true;
       });
     };
     if (map.isStyleLoaded()) apply();
@@ -268,7 +229,7 @@ export function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || fatalFiredRef.current) return;
     const pushData = () => {
       const source = map.getSource("photos") as GeoJSONSource | undefined;
       if (source) {
@@ -295,7 +256,7 @@ export function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !flyToRequest) return;
+    if (!map || !flyToRequest || fatalFiredRef.current) return;
     map.flyTo({
       center: [flyToRequest.gps.lon, flyToRequest.gps.lat],
       zoom: Math.max(map.getZoom(), 13),
@@ -313,7 +274,7 @@ export function MapView({
   return (
     <div
       ref={containerRef}
-      className="absolute inset-0"
+      className="absolute inset-0 z-0 bg-[#e8eef2]"
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("application/x-pom-photos")) {
           e.preventDefault();
@@ -326,14 +287,11 @@ export function MapView({
         e.preventDefault();
         try {
           const ids = JSON.parse(raw) as string[];
-          const lngLat = mapRef.current.unproject([e.clientX, e.clientY]);
-          // clientX/Y are viewport; need map container-relative
           const rect = mapRef.current.getCanvas().getBoundingClientRect();
           const point = mapRef.current.unproject([
             e.clientX - rect.left,
             e.clientY - rect.top,
           ]);
-          void lngLat;
           onDropPhotosRef.current(ids, { lat: point.lat, lon: point.lng });
         } catch {
           /* ignore */
@@ -341,6 +299,54 @@ export function MapView({
       }}
     />
   );
+}
+
+function ensurePhotoLayers(map: MlMap) {
+  if (map.getSource("photos")) return;
+  map.addSource("photos", {
+    type: "geojson",
+    data: toFeatureCollection([], new Set()),
+    cluster: true,
+    clusterMaxZoom: 14,
+    clusterRadius: 52,
+  });
+
+  map.addLayer({
+    id: "clusters",
+    type: "circle",
+    source: "photos",
+    filter: ["has", "point_count"],
+    paint: {
+      "circle-color": "#2f9e9a",
+      "circle-radius": ["step", ["get", "point_count"], 18, 10, 22, 30, 28],
+      "circle-opacity": 0.92,
+      "circle-stroke-width": 3,
+      "circle-stroke-color": "#ffffff",
+    },
+  });
+
+  map.addLayer({
+    id: "cluster-count",
+    type: "symbol",
+    source: "photos",
+    filter: ["has", "point_count"],
+    layout: {
+      "text-field": "{point_count_abbreviated}",
+      "text-size": 13,
+    },
+    paint: { "text-color": "#ffffff" },
+  });
+
+  map.addLayer({
+    id: "unclustered-hit",
+    type: "circle",
+    source: "photos",
+    filter: ["!", ["has", "point_count"]],
+    paint: {
+      "circle-radius": 22,
+      "circle-opacity": 0,
+    },
+  });
 }
 
 function syncHtmlMarkers(

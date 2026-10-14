@@ -14,8 +14,9 @@ type Props = {
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
 };
 
+/** CARTO light — reliable raster tiles in Tauri WKWebView (OSM CDN often blocks). */
 const STREET_URL =
-  "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png";
 /** Esri World Imagery — z/y/x order; attribution required (see README). */
 const SAT_URL =
   "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
@@ -30,14 +31,17 @@ function layerFor(mode: BaseMapMode): L.TileLayer {
     });
   }
   return L.tileLayer(STREET_URL, {
-    attribution: "© OpenStreetMap",
-    maxZoom: 19,
+    subdomains: "abcd",
+    attribution:
+      '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>',
+    maxZoom: 20,
     crossOrigin: true,
   });
 }
 
 /**
- * DOM/CSS-tile fallback when WebGL (MapLibre) is unavailable — e.g. some cloud VMs.
+ * DOM/CSS-tile path — primary on macOS Tauri (WKWebView), fallback elsewhere
+ * when WebGL/MapLibre fails.
  */
 export function MapViewFallback({
   photos,
@@ -68,7 +72,8 @@ export function MapViewFallback({
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
-    const map = L.map(containerRef.current, {
+    const el = containerRef.current;
+    const map = L.map(el, {
       center: [36.5, 127.0],
       zoom: 6,
       zoomControl: true,
@@ -82,11 +87,22 @@ export function MapViewFallback({
       onMapClickRef.current({ lat: e.latlng.lat, lon: e.latlng.lng });
     });
     mapRef.current = map;
+
     // Container often lays out after first paint in Tauri webview.
-    requestAnimationFrame(() => map.invalidateSize());
-    const t = window.setTimeout(() => map.invalidateSize(), 200);
+    const invalidate = () => map.invalidateSize({ pan: false });
+    requestAnimationFrame(invalidate);
+    const timers = [50, 200, 500, 1200].map((ms) =>
+      window.setTimeout(invalidate, ms),
+    );
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => invalidate())
+        : null;
+    ro?.observe(el);
+
     return () => {
-      window.clearTimeout(t);
+      timers.forEach((t) => window.clearTimeout(t));
+      ro?.disconnect();
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
@@ -157,7 +173,6 @@ export function MapViewFallback({
     map.invalidateSize();
     const target = L.latLng(flyToRequest.gps.lat, flyToRequest.gps.lon);
     const zoom = Math.max(map.getZoom(), 12);
-    // Prefer flyTo; setView fallback if animation path stalls.
     try {
       map.flyTo(target, zoom, { duration: 0.9, easeLinearity: 0.25 });
     } catch {

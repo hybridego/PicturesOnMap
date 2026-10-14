@@ -1,7 +1,43 @@
 import type { StyleSpecification } from "maplibre-gl";
 
-/** OpenFreeMap Positron — free vector basemap, light refined look. */
-export const STREET_STYLE =
+/**
+ * Inline raster street style (CARTO light / Positron-like).
+ *
+ * Prefer this over a remote MapLibre style JSON (OpenFreeMap) inside Tauri
+ * WKWebView on macOS: vector styles need glyphs/sprites/workers and often leave
+ * a solid gray canvas when any step fails silently.
+ */
+export function streetStyle(): StyleSpecification {
+  return {
+    version: 8,
+    name: "pom-street-raster",
+    sources: {
+      carto: {
+        type: "raster",
+        tiles: [
+          "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+          "https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+          "https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+          "https://d.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+        ],
+        tileSize: 256,
+        attribution:
+          '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>',
+        maxzoom: 20,
+      },
+    },
+    layers: [
+      {
+        id: "carto-light",
+        type: "raster",
+        source: "carto",
+      },
+    ],
+  };
+}
+
+/** Optional vector style — nicer labels when the webview can load it. */
+export const OPENFREEMAP_POSITRON =
   "https://tiles.openfreemap.org/styles/positron" as const;
 
 /**
@@ -12,6 +48,7 @@ export const STREET_STYLE =
 export function satelliteStyle(): StyleSpecification {
   return {
     version: 8,
+    name: "pom-satellite-raster",
     sources: {
       esri: {
         type: "raster",
@@ -32,4 +69,8 @@ export function satelliteStyle(): StyleSpecification {
       },
     ],
   };
+}
+
+export function styleForBaseMap(mode: "map" | "satellite"): StyleSpecification {
+  return mode === "satellite" ? satelliteStyle() : streetStyle();
 }

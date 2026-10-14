@@ -2,6 +2,13 @@ import { useCallback, useMemo, useState } from "react";
 import type { GpsPoint, Photo, SaveProgress, WriteResult } from "../lib/types";
 import { importPhotos, writeGpsBatch } from "../lib/tauriApi";
 
+function demoThumb(seed: number): string {
+  const colors = ["#2f9e9a", "#5b8def", "#c45c5c"];
+  const c = colors[(seed - 1) % colors.length];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="88"><rect fill="${c}" width="120" height="88"/><text x="60" y="52" text-anchor="middle" fill="white" font-size="22" font-family="sans-serif">${seed}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
 function mergePhotos(existing: Photo[], incoming: Photo[]): Photo[] {
   const byPath = new Map(existing.map((p) => [p.path, p]));
   for (const photo of incoming) {
@@ -65,6 +72,24 @@ export function usePhotos() {
     } finally {
       setImporting(false);
     }
+  }, []);
+
+  /** Browser / demo pack when Tauri import is unavailable. */
+  const loadDemoPhotos = useCallback(() => {
+    const demo: Photo[] = [1, 2, 3].map((n) => ({
+      id: `demo-${n}-${Date.now()}`,
+      path: `/demo/photo-${n}.jpg`,
+      name: `demo-${n}.jpg`,
+      format: "jpg",
+      gps: null,
+      direction: null,
+      dirty: false,
+      takenAt: null,
+      thumbDataUrl: demoThumb(n),
+      thumbError: null,
+    }));
+    setPhotos((prev) => mergePhotos(prev, demo));
+    setSelectedIds(new Set([demo[0].id]));
   }, []);
 
   const selectPhoto = useCallback(
@@ -220,6 +245,7 @@ export function usePhotos() {
     setSaveProgress,
     gpsClipboard,
     importFromPaths,
+    loadDemoPhotos,
     selectPhoto,
     selectMany,
     clearSelection,

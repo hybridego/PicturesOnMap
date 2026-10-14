@@ -68,10 +68,14 @@ export function Filmstrip({
                         selected && selectedIds.size > 0
                           ? Array.from(selectedIds)
                           : [photo.id];
+                      const payload = JSON.stringify(ids);
+                      // Custom MIME + text/plain: WKWebView/Safari often
+                      // returns "" from getData() for non-standard types only.
                       e.dataTransfer.setData(
                         "application/x-pom-photos",
-                        JSON.stringify(ids),
+                        payload,
                       );
+                      e.dataTransfer.setData("text/plain", payload);
                       e.dataTransfer.effectAllowed = "copy";
                     }}
                     onClick={(e) =>

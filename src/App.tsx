@@ -291,7 +291,11 @@ export default function App() {
           onOpenFiles={() => void openFiles()}
           onOpenFolder={() => void openFolder()}
           onLoadSamples={() => {
-            void photosApi.importFromPaths(["/workspace/samples"]);
+            if (isTauri()) {
+              void photosApi.importFromPaths(["/workspace/samples"]);
+            } else {
+              photosApi.loadDemoPhotos();
+            }
           }}
           importing={photosApi.importing}
         />

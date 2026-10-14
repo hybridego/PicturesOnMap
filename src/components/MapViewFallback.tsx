@@ -24,6 +24,24 @@ type Props = {
   onDirectionChange: (id: string, degrees: number) => void;
 };
 
+/** Prefer text/plain — WKWebView/Safari often blanks custom MIME getData(). */
+export const POM_PHOTO_DRAG_MIME = "application/x-pom-photos";
+
+export function readPhotoDragIds(dt: DataTransfer): string[] | null {
+  const raw =
+    dt.getData(POM_PHOTO_DRAG_MIME) ||
+    dt.getData("text/plain") ||
+    dt.getData("Text");
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    return parsed.map(String).filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
 function layerFor(mode: BaseMapMode): L.TileLayer {
   if (mode === "satellite") {
     return L.tileLayer(ESRI_SAT_URL, {
@@ -32,13 +50,28 @@ function layerFor(mode: BaseMapMode): L.TileLayer {
       crossOrigin: true,
     });
   }
-  // OSM standard — keyless (CARTO CDN requires an API key and shows watermarks).
   return L.tileLayer(OSM_STREET_URL_SUBDOMAINS, {
     subdomains: "abc",
     attribution: OSM_ATTRIBUTION,
     maxZoom: 19,
     crossOrigin: true,
   });
+}
+
+function pinHtml(photo: Photo, selected: boolean) {
+  const border = selected ? "#2f9e9a" : "#ffffff";
+  const thumb = photo.thumbDataUrl
+    ? `<img class="pom-leaflet-pin-img" src="${photo.thumbDataUrl}" alt="" draggable="false" />`
+    : `<div class="pom-leaflet-pin-fallback">${escapeHtml(photo.name.slice(0, 3))}</div>`;
+  return `<div class="pom-leaflet-pin-inner" style="border-color:${border}">${thumb}<span class="pom-leaflet-pin-dot"></span></div>`;
+}
+
+function escapeHtml(s: string) {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 export function MapViewFallback({
@@ -56,6 +89,7 @@ export function MapViewFallback({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.TileLayer | null>(null);
+  const markerGroupRef = useRef<L.LayerGroup | null>(null);
   const markersRef = useRef<Map<string, L.Marker>>(new Map());
   const trailRef = useRef<L.Polyline | null>(null);
   const wedgesRef = useRef<Map<string, L.Polygon>>(new Map());
@@ -87,10 +121,32 @@ export function MapViewFallback({
     layer.addTo(map);
     layerRef.current = layer;
     baseMapRef.current = "map";
+
+    const markerGroup = L.layerGroup().addTo(map);
+    markerGroupRef.current = markerGroup;
+
     map.on("click", (e) => {
       if (!placingRef.current) return;
       onMapClickRef.current({ lat: e.latlng.lat, lon: e.latlng.lng });
     });
+
+    const onDragOver = (ev: DragEvent) => {
+      // Always allow drop on the map while dragging files/photos from the strip.
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+    };
+    const onDrop = (ev: DragEvent) => {
+      if (!ev.dataTransfer) return;
+      const ids = readPhotoDragIds(ev.dataTransfer);
+      if (!ids?.length) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const ll = map.mouseEventToLatLng(ev);
+      onDropPhotosRef.current(ids, { lat: ll.lat, lon: ll.lng });
+    };
+    el.addEventListener("dragover", onDragOver);
+    el.addEventListener("drop", onDrop);
+
     mapRef.current = map;
 
     const invalidate = () => map.invalidateSize({ pan: false });
@@ -107,6 +163,12 @@ export function MapViewFallback({
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
       ro?.disconnect();
+      el.removeEventListener("dragover", onDragOver);
+      el.removeEventListener("drop", onDrop);
+      markersRef.current.clear();
+      wedgesRef.current.clear();
+      trailRef.current = null;
+      markerGroupRef.current = null;
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
@@ -131,36 +193,51 @@ export function MapViewFallback({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    const group = markerGroupRef.current;
+    if (!map || !group) return;
+
     const keep = new Set(photos.filter((p) => p.gps).map((p) => p.id));
     for (const [id, m] of markersRef.current) {
       if (!keep.has(id)) {
-        m.remove();
+        group.removeLayer(m);
         markersRef.current.delete(id);
-        wedgesRef.current.get(id)?.remove();
-        wedgesRef.current.delete(id);
+        const w = wedgesRef.current.get(id);
+        if (w) {
+          map.removeLayer(w);
+          wedgesRef.current.delete(id);
+        }
       }
     }
+
     for (const photo of photos) {
       if (!photo.gps) continue;
       const selected = selectedIds.has(photo.id);
-      let marker = markersRef.current.get(photo.id);
-      const html = `<div style="width:48px;height:48px;border-radius:999px;overflow:hidden;border:3px solid ${selected ? "#2f9e9a" : "#fff"};box-shadow:0 8px 16px rgba(26,35,48,.18);background:#fff">${
-        photo.thumbDataUrl
-          ? `<img src="${photo.thumbDataUrl}" style="width:100%;height:100%;object-fit:cover"/>`
-          : ""
-      }</div>`;
       const icon = L.divIcon({
         className: "pom-leaflet-pin",
-        html,
-        iconSize: [48, 48],
-        iconAnchor: [24, 48],
+        html: pinHtml(photo, selected),
+        iconSize: [52, 64],
+        iconAnchor: [26, 64],
       });
-      if (!marker) {
+
+      let marker = markersRef.current.get(photo.id);
+      const onMap = marker != null && group.hasLayer(marker);
+
+      if (!marker || !onMap) {
+        if (marker) {
+          try {
+            group.removeLayer(marker);
+          } catch {
+            /* orphaned */
+          }
+        }
         marker = L.marker([photo.gps.lat, photo.gps.lon], {
           icon,
           draggable: true,
-        }).addTo(map);
+          keyboard: false,
+          riseOnHover: true,
+          zIndexOffset: selected ? 800 : 400,
+        });
+        marker.addTo(group);
         marker.on("click", (e) => {
           L.DomEvent.stopPropagation(e);
           const oe = e.originalEvent as MouseEvent;
@@ -174,12 +251,10 @@ export function MapViewFallback({
           const origin = dragOriginRef.current.get(photo.id);
           const ll = marker!.getLatLng();
           if (!origin) return;
-          // Drag away from pin = set look direction (FOV wedge), pin snaps back
-          const bearing = bearingBetween(origin, {
-            lat: ll.lat,
-            lon: ll.lng,
-          });
-          onDirectionChangeRef.current(photo.id, bearing);
+          onDirectionChangeRef.current(
+            photo.id,
+            bearingBetween(origin, { lat: ll.lat, lon: ll.lng }),
+          );
         });
         marker.on("dragend", () => {
           const origin = dragOriginRef.current.get(photo.id);
@@ -191,15 +266,22 @@ export function MapViewFallback({
         const dragging = dragOriginRef.current.has(photo.id);
         if (!dragging) marker.setLatLng([photo.gps.lat, photo.gps.lon]);
         marker.setIcon(icon);
+        marker.setZIndexOffset(selected ? 800 : 400);
       }
 
-      // FOV wedge when direction set
       const existing = wedgesRef.current.get(photo.id);
       if (photo.direction != null) {
         const latlngs = fovWedgeLatLngs(photo.gps, photo.direction);
-        if (existing) {
+        if (existing && map.hasLayer(existing)) {
           existing.setLatLngs(latlngs);
         } else {
+          if (existing) {
+            try {
+              map.removeLayer(existing);
+            } catch {
+              /* */
+            }
+          }
           const poly = L.polygon(latlngs, {
             color: "#2f9e9a",
             weight: 1,
@@ -210,17 +292,22 @@ export function MapViewFallback({
           wedgesRef.current.set(photo.id, poly);
         }
       } else if (existing) {
-        existing.remove();
+        map.removeLayer(existing);
         wedgesRef.current.delete(photo.id);
       }
     }
+
+    // Reposition after layout — critical when map was sized late in WKWebView.
+    map.invalidateSize({ pan: false });
   }, [photos, selectedIds]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    trailRef.current?.remove();
-    trailRef.current = null;
+    if (trailRef.current) {
+      map.removeLayer(trailRef.current);
+      trailRef.current = null;
+    }
     if (!showBreadcrumb) return;
     const coords = breadcrumbCoords(photos);
     if (coords.length < 2) return;
@@ -261,23 +348,22 @@ export function MapViewFallback({
       ref={containerRef}
       className="pom-leaflet absolute inset-0 z-0"
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes("application/x-pom-photos")) {
+        const types = e.dataTransfer.types;
+        if (
+          types.includes(POM_PHOTO_DRAG_MIME) ||
+          types.includes("text/plain")
+        ) {
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
         }
       }}
       onDrop={(e) => {
-        const raw = e.dataTransfer.getData("application/x-pom-photos");
         const map = mapRef.current;
-        if (!raw || !map) return;
+        const ids = readPhotoDragIds(e.dataTransfer);
+        if (!ids?.length || !map) return;
         e.preventDefault();
-        try {
-          const ids = JSON.parse(raw) as string[];
-          const ll = map.mouseEventToLatLng(e.nativeEvent);
-          onDropPhotosRef.current(ids, { lat: ll.lat, lon: ll.lng });
-        } catch {
-          /* ignore */
-        }
+        const ll = map.mouseEventToLatLng(e.nativeEvent);
+        onDropPhotosRef.current(ids, { lat: ll.lat, lon: ll.lng });
       }}
     />
   );

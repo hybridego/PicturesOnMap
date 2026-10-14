@@ -177,6 +177,25 @@ input {
   box-shadow: 0 0 0 2px #fff;
 }
 
+.pom-leaflet-stack-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  z-index: 2;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #2f9e9a;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgba(26, 35, 48, 0.2);
+}
+
 .pom-filmstrip::-webkit-scrollbar {
   height: 8px;
 }

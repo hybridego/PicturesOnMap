@@ -7,6 +7,7 @@ type Props = {
   onToggleUnplaced: (v: boolean) => void;
   onSelect: (id: string, opts: { additive?: boolean; range?: boolean }) => void;
   onFlyTo: (id: string) => void;
+  onClearLocation: (id: string) => void;
   totalCount: number;
 };
 
@@ -17,6 +18,7 @@ export function Filmstrip({
   onToggleUnplaced,
   onSelect,
   onFlyTo,
+  onClearLocation,
   totalCount,
 }: Props) {
   return (
@@ -58,19 +60,28 @@ export function Filmstrip({
           <div className="pom-filmstrip flex gap-2.5 overflow-x-auto pb-1">
             {photos.map((photo) => {
               const selected = selectedIds.has(photo.id);
+              const placed = !!photo.gps;
               return (
-                <div key={photo.id} className="relative shrink-0">
+                <div
+                  key={photo.id}
+                  className="relative shrink-0"
+                  onContextMenu={(e) => {
+                    if (!placed) return;
+                    e.preventDefault();
+                    onClearLocation(photo.id);
+                  }}
+                >
                   <button
                     type="button"
                     draggable
                     onDragStart={(e) => {
+                      // Always place the dragged photo. If it is already part of
+                      // a multi-selection, place the whole selection.
                       const ids =
-                        selected && selectedIds.size > 0
+                        selectedIds.has(photo.id) && selectedIds.size > 1
                           ? Array.from(selectedIds)
                           : [photo.id];
                       const payload = JSON.stringify(ids);
-                      // Custom MIME + text/plain: WKWebView/Safari often
-                      // returns "" from getData() for non-standard types only.
                       e.dataTransfer.setData(
                         "application/x-pom-photos",
                         payload,
@@ -89,7 +100,11 @@ export function Filmstrip({
                         ? "border-[var(--pom-accent)] shadow-[0_0_0_3px_rgba(47,158,154,0.2)]"
                         : "border-transparent hover:border-[var(--pom-line)]"
                     }`}
-                    title={photo.name}
+                    title={
+                      placed
+                        ? `${photo.name} · 배치됨${photo.dirty ? " · 미저장" : ""}`
+                        : `${photo.name} · 미배치`
+                    }
                   >
                     {photo.thumbDataUrl ? (
                       <img
@@ -105,23 +120,46 @@ export function Filmstrip({
                     )}
                   </button>
 
-                  {photo.gps && (
-                    <button
-                      type="button"
-                      className="absolute bottom-1.5 right-1.5 grid h-6 w-6 place-items-center rounded-full bg-[var(--pom-accent)] text-white shadow"
-                      title="이 위치로 이동"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onFlyTo(photo.id);
-                      }}
-                    >
-                      <TinyPin />
-                    </button>
+                  {/* Status badge: 미배치 | 미저장 (never “미지정”) */}
+                  {!placed && (
+                    <span className="absolute left-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                      미배치
+                    </span>
                   )}
-                  {photo.dirty && (
-                    <span className="absolute left-1.5 top-1.5 rounded-full bg-white/95 px-1.5 py-0.5 text-[10px] font-medium text-[var(--pom-accent-strong)]">
+                  {placed && photo.dirty && (
+                    <span
+                      className="absolute left-1.5 top-1.5 rounded-full bg-white/95 px-1.5 py-0.5 text-[10px] font-medium text-[var(--pom-accent-strong)]"
+                      title="지도에 배치됨 · 파일에 아직 쓰지 않음"
+                    >
                       미저장
                     </span>
+                  )}
+
+                  {placed && (
+                    <div className="absolute bottom-1.5 right-1.5 flex gap-1">
+                      <button
+                        type="button"
+                        className="grid h-6 w-6 place-items-center rounded-full bg-white/95 text-[var(--pom-danger)] shadow ring-1 ring-[var(--pom-line)]"
+                        title="위치 지우기 (Delete)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClearLocation(photo.id);
+                        }}
+                      >
+                        <ClearIcon />
+                      </button>
+                      <button
+                        type="button"
+                        className="grid h-6 w-6 place-items-center rounded-full bg-[var(--pom-accent)] text-white shadow"
+                        title="이 위치로 이동"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onFlyTo(photo.id);
+                        }}
+                      >
+                        <TinyPin />
+                      </button>
+                    </div>
                   )}
                 </div>
               );
@@ -139,6 +177,19 @@ function TinyPin() {
       <path
         d="M12 22s6-5.8 6-11a6 6 0 1 0-12 0c0 5.2 6 11 6 11Z"
         fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function ClearIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path
+        d="M6 6l12 12M18 6L6 18"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
       />
     </svg>
   );

@@ -17,6 +17,7 @@ function fromDto(dto: PhotoDto): Photo {
     gps: dto.gps,
     direction: dto.direction ?? null,
     dirty: false,
+    fileHadGps: !!dto.gps,
     takenAt: dto.takenAt,
     thumbDataUrl: dto.thumbDataUrl,
     thumbError: dto.thumbError,
@@ -75,8 +76,9 @@ export async function pickGpx(): Promise<string | null> {
 export async function writeGpsBatch(
   items: Array<{
     path: string;
-    lat: number;
-    lon: number;
+    clear?: boolean;
+    lat?: number | null;
+    lon?: number | null;
     direction?: number | null;
   }>,
   preserveMtime = true,
@@ -84,9 +86,10 @@ export async function writeGpsBatch(
   return invoke("write_gps_batch", {
     items: items.map((i) => ({
       path: i.path,
-      lat: i.lat,
-      lon: i.lon,
-      direction: i.direction ?? null,
+      clear: !!i.clear,
+      lat: i.clear ? null : i.lat,
+      lon: i.clear ? null : i.lon,
+      direction: i.clear ? null : (i.direction ?? null),
     })),
     preserveMtime,
   });

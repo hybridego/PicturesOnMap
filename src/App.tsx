@@ -147,6 +147,19 @@ export default function App() {
         if (photosApi.selectedPhotos.length === 0) return;
         e.preventDefault();
         setQuickViewOpen(true);
+        return;
+      }
+
+      if (e.key === "Delete" || e.key === "Backspace") {
+        const placed = photosApi.selectedPhotos.filter((p) => p.gps);
+        if (placed.length === 0) return;
+        e.preventDefault();
+        photosApi.clearLocationForIds(placed.map((p) => p.id));
+        setToast(
+          placed.length === 1
+            ? "위치 지움 · 필요하면 GPS 저장으로 파일에도 반영"
+            : `${placed.length}장 위치 지움`,
+        );
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -233,10 +246,10 @@ export default function App() {
   const statusHint = useMemo(() => {
     if (photosApi.importing) return "사진을 가져오는 중…";
     if (placing) {
-      return `선택 ${photosApi.selectedIds.size}장 · 지도 클릭/드래그 · ⌘⇧C 복사 · Space 퀵뷰`;
+      return `선택 ${photosApi.selectedIds.size}장 · 클릭 배치 · 드래그는 선택 없이 바로 배치 · Delete 위치 지움`;
     }
     if (photosApi.photos.length) {
-      return "선택 · Shift 범위 · ⌘/Ctrl 토글 · ⌘⇧C/V 좌표 · Space 퀵뷰";
+      return "필름에서 지도로 드래그=바로 배치 · ⌘⇧C/V · Space 퀵뷰 · Delete 위치 지움";
     }
     return null;
   }, [photosApi.importing, photosApi.photos.length, photosApi.selectedIds.size, placing]);
@@ -365,6 +378,10 @@ export default function App() {
         onToggleUnplaced={photosApi.setUnplacedOnly}
         onSelect={photosApi.selectPhoto}
         onFlyTo={handleFlyTo}
+        onClearLocation={(id) => {
+          photosApi.clearLocationForIds([id]);
+          setToast("위치 지움");
+        }}
         totalCount={photosApi.photos.length}
       />
 

@@ -3,6 +3,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { breadcrumbCoords } from "../lib/timeAbsorb";
 import { bearingBetween, fovWedgeLatLngs } from "../lib/directionWedge";
+import { stackInfoById, stackPixelOffset } from "../lib/markerLayout";
 import {
   ESRI_SAT_ATTRIBUTION,
   ESRI_SAT_URL,
@@ -58,12 +59,16 @@ function layerFor(mode: BaseMapMode): L.TileLayer {
   });
 }
 
-function pinHtml(photo: Photo, selected: boolean) {
+function pinHtml(photo: Photo, selected: boolean, stackCount: number) {
   const border = selected ? "#2f9e9a" : "#ffffff";
   const thumb = photo.thumbDataUrl
     ? `<img class="pom-leaflet-pin-img" src="${photo.thumbDataUrl}" alt="" draggable="false" />`
     : `<div class="pom-leaflet-pin-fallback">${escapeHtml(photo.name.slice(0, 3))}</div>`;
-  return `<div class="pom-leaflet-pin-inner" style="border-color:${border}">${thumb}<span class="pom-leaflet-pin-dot"></span></div>`;
+  const badge =
+    stackCount > 1
+      ? `<span class="pom-leaflet-stack-badge">${stackCount}</span>`
+      : "";
+  return `<div class="pom-leaflet-pin-inner" style="border-color:${border}">${thumb}${badge}<span class="pom-leaflet-pin-dot"></span></div>`;
 }
 
 function escapeHtml(s: string) {
@@ -197,6 +202,17 @@ export function MapViewFallback({
     if (!map || !group) return;
 
     const keep = new Set(photos.filter((p) => p.gps).map((p) => p.id));
+    const stacks = stackInfoById(photos);
+
+    const shownLatLng = (photo: Photo): L.LatLng => {
+      const gps = photo.gps!;
+      const info = stacks.get(photo.id);
+      if (!info || info.total <= 1) return L.latLng(gps.lat, gps.lon);
+      const pt = map.latLngToLayerPoint([gps.lat, gps.lon]);
+      const off = stackPixelOffset(info.index, info.total);
+      return map.layerPointToLatLng(L.point(pt.x + off.x, pt.y + off.y));
+    };
+
     for (const [id, m] of markersRef.current) {
       if (!keep.has(id)) {
         group.removeLayer(m);
@@ -212,9 +228,11 @@ export function MapViewFallback({
     for (const photo of photos) {
       if (!photo.gps) continue;
       const selected = selectedIds.has(photo.id);
+      const shown = shownLatLng(photo);
+      const stack = stacks.get(photo.id)?.total ?? 1;
       const icon = L.divIcon({
         className: "pom-leaflet-pin",
-        html: pinHtml(photo, selected),
+        html: pinHtml(photo, selected, stack),
         iconSize: [52, 64],
         iconAnchor: [26, 64],
       });
@@ -230,12 +248,16 @@ export function MapViewFallback({
             /* orphaned */
           }
         }
-        marker = L.marker([photo.gps.lat, photo.gps.lon], {
+        marker = L.marker(shown, {
           icon,
           draggable: true,
           keyboard: false,
           riseOnHover: true,
           zIndexOffset: selected ? 800 : 400,
+          title:
+            stack > 1
+              ? `${photo.name} · 같은 좌표 ${stack}장`
+              : photo.name,
         });
         marker.addTo(group);
         marker.on("click", (e) => {
@@ -244,8 +266,7 @@ export function MapViewFallback({
           onPinClickRef.current(photo.id, oe.metaKey || oe.ctrlKey);
         });
         marker.on("dragstart", () => {
-          const ll = marker!.getLatLng();
-          dragOriginRef.current.set(photo.id, { lat: ll.lat, lon: ll.lng });
+          dragOriginRef.current.set(photo.id, { ...photo.gps! });
         });
         marker.on("drag", () => {
           const origin = dragOriginRef.current.get(photo.id);
@@ -257,14 +278,13 @@ export function MapViewFallback({
           );
         });
         marker.on("dragend", () => {
-          const origin = dragOriginRef.current.get(photo.id);
-          if (origin) marker!.setLatLng([origin.lat, origin.lon]);
+          marker!.setLatLng(shownLatLng(photo));
           dragOriginRef.current.delete(photo.id);
         });
         markersRef.current.set(photo.id, marker);
       } else {
         const dragging = dragOriginRef.current.has(photo.id);
-        if (!dragging) marker.setLatLng([photo.gps.lat, photo.gps.lon]);
+        if (!dragging) marker.setLatLng(shown);
         marker.setIcon(icon);
         marker.setZIndexOffset(selected ? 800 : 400);
       }
@@ -297,8 +317,33 @@ export function MapViewFallback({
       }
     }
 
-    // Reposition after layout — critical when map was sized late in WKWebView.
     map.invalidateSize({ pan: false });
+
+    const reposition = () => {
+      const stacksNow = stackInfoById(photos);
+      for (const photo of photos) {
+        if (!photo.gps) continue;
+        const marker = markersRef.current.get(photo.id);
+        if (!marker || dragOriginRef.current.has(photo.id)) continue;
+        const info = stacksNow.get(photo.id);
+        const gps = photo.gps;
+        if (!info || info.total <= 1) {
+          marker.setLatLng([gps.lat, gps.lon]);
+          continue;
+        }
+        const pt = map.latLngToLayerPoint([gps.lat, gps.lon]);
+        const off = stackPixelOffset(info.index, info.total);
+        marker.setLatLng(
+          map.layerPointToLatLng(L.point(pt.x + off.x, pt.y + off.y)),
+        );
+      }
+    };
+    map.on("zoomend", reposition);
+    map.on("moveend", reposition);
+    return () => {
+      map.off("zoomend", reposition);
+      map.off("moveend", reposition);
+    };
   }, [photos, selectedIds]);
 
   useEffect(() => {

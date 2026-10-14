@@ -8,6 +8,7 @@ import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
 import { styleForBaseMap } from "../lib/mapStyles";
 import { breadcrumbCoords } from "../lib/timeAbsorb";
 import { bearingBetween, fovWedgeRing } from "../lib/directionWedge";
+import { stackInfoById, stackPixelOffset } from "../lib/markerLayout";
 import { mapCanvasLooksBlank } from "../lib/webgl";
 
 type Props = {
@@ -464,6 +465,17 @@ function syncHtmlMarkers(
 ) {
   const placed = photos.filter((p) => p.gps);
   const keep = new Set(placed.map((p) => p.id));
+  const stacks = stackInfoById(photos);
+
+  const shownLngLat = (photo: Photo): [number, number] => {
+    const gps = photo.gps!;
+    const info = stacks.get(photo.id);
+    if (!info || info.total <= 1) return [gps.lon, gps.lat];
+    const pt = map.project([gps.lon, gps.lat]);
+    const off = stackPixelOffset(info.index, info.total);
+    const ll = map.unproject([pt.x + off.x, pt.y + off.y]);
+    return [ll.lng, ll.lat];
+  };
 
   for (const [id, marker] of markers) {
     if (!keep.has(id)) {
@@ -485,6 +497,8 @@ function syncHtmlMarkers(
   for (const photo of placed) {
     const selected = selectedIds.has(photo.id);
     const visible = unclusteredIds.has(photo.id);
+    const shown = shownLngLat(photo);
+    const stack = stacks.get(photo.id)?.total ?? 1;
     let marker = markers.get(photo.id);
     if (!marker) {
       const el = document.createElement("button");
@@ -501,11 +515,10 @@ function syncHtmlMarkers(
         anchor: "bottom",
         draggable: true,
       })
-        .setLngLat([photo.gps!.lon, photo.gps!.lat])
+        .setLngLat(shown)
         .addTo(map);
       marker.on("dragstart", () => {
-        const ll = marker!.getLngLat();
-        dragOrigins.set(photo.id, { lat: ll.lat, lon: ll.lng });
+        dragOrigins.set(photo.id, { ...photo.gps! });
       });
       marker.on("drag", () => {
         const origin = dragOrigins.get(photo.id);
@@ -517,28 +530,31 @@ function syncHtmlMarkers(
         );
       });
       marker.on("dragend", () => {
-        const origin = dragOrigins.get(photo.id);
-        if (origin) marker!.setLngLat([origin.lon, origin.lat]);
+        marker!.setLngLat(shownLngLat(photo));
         dragOrigins.delete(photo.id);
       });
       markers.set(photo.id, marker);
     } else if (!dragOrigins.has(photo.id)) {
-      marker.setLngLat([photo.gps!.lon, photo.gps!.lat]);
+      marker.setLngLat(shown);
     }
 
     const el = marker.getElement();
     el.style.display = visible ? "block" : "none";
-    if (visible) el.innerHTML = pinHtml(photo, selected);
+    if (visible) el.innerHTML = pinHtml(photo, selected, stack);
   }
 }
 
-function pinHtml(photo: Photo, selected: boolean) {
+function pinHtml(photo: Photo, selected: boolean, stackCount: number) {
   const border = selected ? "3px solid #2f9e9a" : "3px solid #fff";
   const thumb = photo.thumbDataUrl
-    ? `<img src="${photo.thumbDataUrl}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:999px;" />`
+    ? `<img src="${photo.thumbDataUrl}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:999px;max-width:none;max-height:none;" />`
     : `<div style="width:100%;height:100%;border-radius:999px;background:#d8e2e8;display:grid;place-items:center;font-size:10px;color:#6b7a88;">IMG</div>`;
+  const badge =
+    stackCount > 1
+      ? `<span style="position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:999px;background:#2f9e9a;color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;border:2px solid #fff;">${stackCount}</span>`
+      : "";
   return `<div style="display:flex;flex-direction:column;align-items:center;">
-    <div style="width:52px;height:52px;border-radius:999px;overflow:hidden;border:${border};background:#fff;">${thumb}</div>
+    <div style="position:relative;width:52px;height:52px;border-radius:999px;overflow:visible;border:${border};background:#fff;">${thumb}${badge}</div>
     <div style="width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:10px solid ${selected ? "#2f9e9a" : "#fff"};margin-top:-1px;"></div>
     <div style="width:8px;height:8px;border-radius:999px;background:#2f9e9a;margin-top:2px;"></div>
   </div>`;

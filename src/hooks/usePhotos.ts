@@ -20,6 +20,7 @@ function mergePhotos(existing: Photo[], incoming: Photo[]): Photo[] {
         gps: prev.dirty ? prev.gps : photo.gps ?? prev.gps,
         direction: prev.dirty ? prev.direction : photo.direction ?? prev.direction,
         dirty: prev.dirty,
+        fileHadGps: prev.fileHadGps || photo.fileHadGps,
       });
     } else {
       byPath.set(photo.path, photo);
@@ -42,8 +43,12 @@ export function usePhotos() {
     return photos.filter((p) => !p.gps);
   }, [photos, unplacedOnly]);
 
+  /** Dirty place/move (has GPS) or dirty clear (no GPS but must write). */
   const dirtyCount = useMemo(
-    () => photos.filter((p) => p.dirty && p.gps).length,
+    () =>
+      photos.filter(
+        (p) => p.dirty && (p.gps != null || p.fileHadGps),
+      ).length,
     [photos],
   );
 
@@ -74,7 +79,6 @@ export function usePhotos() {
     }
   }, []);
 
-  /** Browser / demo pack when Tauri import is unavailable. */
   const loadDemoPhotos = useCallback(() => {
     const demo: Photo[] = [1, 2, 3].map((n) => ({
       id: `demo-${n}-${Date.now()}`,
@@ -84,6 +88,7 @@ export function usePhotos() {
       gps: null,
       direction: null,
       dirty: false,
+      fileHadGps: false,
       takenAt: null,
       thumbDataUrl: demoThumb(n),
       thumbError: null,
@@ -151,6 +156,18 @@ export function usePhotos() {
     [],
   );
 
+  const clearLocationForIds = useCallback((ids: string[]) => {
+    const idSet = new Set(ids);
+    setPhotos((prev) =>
+      prev.map((p) => {
+        if (!idSet.has(p.id) || !p.gps) return p;
+        // Session-only place → just drop dirty. File GPS → must persist clear.
+        const dirty = p.fileHadGps;
+        return { ...p, gps: null, direction: null, dirty };
+      }),
+    );
+  }, []);
+
   const setDirectionForId = useCallback((id: string, direction: number) => {
     const d = ((direction % 360) + 360) % 360;
     setPhotos((prev) =>
@@ -181,7 +198,9 @@ export function usePhotos() {
 
   const saveDirtyGps = useCallback(
     async (preserveMtime = true) => {
-      const targets = photos.filter((p) => p.dirty && p.gps);
+      const targets = photos.filter(
+        (p) => p.dirty && (p.gps != null || p.fileHadGps),
+      );
       if (!targets.length) return;
 
       setSaveProgress({
@@ -196,12 +215,17 @@ export function usePhotos() {
       for (let i = 0; i < targets.length; i += chunkSize) {
         const chunk = targets.slice(i, i + chunkSize);
         const results = await writeGpsBatch(
-          chunk.map((p) => ({
-            path: p.path,
-            lat: p.gps!.lat,
-            lon: p.gps!.lon,
-            direction: p.direction,
-          })),
+          chunk.map((p) =>
+            p.gps
+              ? {
+                  path: p.path,
+                  clear: false,
+                  lat: p.gps.lat,
+                  lon: p.gps.lon,
+                  direction: p.direction,
+                }
+              : { path: p.path, clear: true },
+          ),
           preserveMtime,
         );
         allResults.push(...results);
@@ -216,7 +240,9 @@ export function usePhotos() {
       const okPaths = new Set(allResults.filter((r) => r.ok).map((r) => r.path));
       setPhotos((prev) =>
         prev.map((p) =>
-          okPaths.has(p.path) ? { ...p, dirty: false } : p,
+          okPaths.has(p.path)
+            ? { ...p, dirty: false, fileHadGps: !!p.gps }
+            : p,
         ),
       );
       setSaveProgress({
@@ -252,6 +278,7 @@ export function usePhotos() {
     placeSelectedAt,
     placeIdsAt,
     applyGpsMap,
+    clearLocationForIds,
     setDirectionForId,
     copyGpsFromSelection,
     pasteGpsToSelection,

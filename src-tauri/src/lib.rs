@@ -13,8 +13,11 @@ use std::path::PathBuf;
 #[serde(rename_all = "camelCase")]
 struct WriteItem {
     path: String,
-    lat: f64,
-    lon: f64,
+    /// When true, strip GPS from the file instead of writing coordinates.
+    #[serde(default)]
+    clear: bool,
+    lat: Option<f64>,
+    lon: Option<f64>,
     #[serde(default)]
     direction: Option<f64>,
 }
@@ -52,13 +55,16 @@ fn write_gps_batch(
     let mut results = Vec::with_capacity(items.len());
     for item in items {
         let path = PathBuf::from(&item.path);
-        let res = exif_tool::write_gps(
-            &path,
-            item.lat,
-            item.lon,
-            item.direction,
-            preserve,
-        );
+        let res = if item.clear {
+            exif_tool::clear_gps(&path, preserve)
+        } else {
+            match (item.lat, item.lon) {
+                (Some(lat), Some(lon)) => {
+                    exif_tool::write_gps(&path, lat, lon, item.direction, preserve)
+                }
+                _ => Err("위도/경도가 없습니다".into()),
+            }
+        };
         results.push(WriteResult {
             path: item.path,
             ok: res.is_ok(),

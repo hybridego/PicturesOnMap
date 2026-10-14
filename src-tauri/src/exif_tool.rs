@@ -98,6 +98,26 @@ pub fn read_meta(path: &Path) -> Result<ExifMeta, String> {
     })
 }
 
+fn run_exiftool(args: &[String], path: &Path) -> Result<(), String> {
+    let output = Command::new("exiftool")
+        .args(args)
+        .arg(path)
+        .output()
+        .map_err(|e| format!("exiftool 실행 실패: {e}"))?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("EXIF 쓰기 실패: {err}"));
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.to_lowercase().contains("error") {
+        return Err(format!("EXIF 쓰기 경고/오류: {stderr}"));
+    }
+
+    Ok(())
+}
+
 /// Write GPS (+ optional compass direction). `preserve_mtime` maps to ExifTool `-P`.
 pub fn write_gps(
     path: &Path,
@@ -136,21 +156,16 @@ pub fn write_gps(
         args.push("-GPSImgDirectionRef=T".into());
     }
 
-    let output = Command::new("exiftool")
-        .args(&args)
-        .arg(path)
-        .output()
-        .map_err(|e| format!("exiftool 실행 실패: {e}"))?;
+    run_exiftool(&args, path)
+}
 
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("EXIF 쓰기 실패: {err}"));
+/// Remove GPS tags from the file (location unset).
+pub fn clear_gps(path: &Path, preserve_mtime: bool) -> Result<(), String> {
+    let mut args: Vec<String> = Vec::new();
+    if preserve_mtime {
+        args.push("-P".into());
     }
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.to_lowercase().contains("error") {
-        return Err(format!("EXIF 쓰기 경고/오류: {stderr}"));
-    }
-
-    Ok(())
+    args.push("-overwrite_original".into());
+    args.push("-GPS:all=".into());
+    run_exiftool(&args, path)
 }

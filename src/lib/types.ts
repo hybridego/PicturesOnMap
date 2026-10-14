@@ -11,8 +11,10 @@ export type Photo = {
   gps: GpsPoint | null;
   /** Compass bearing degrees 0–360 (True), optional */
   direction: number | null;
-  /** Session placement not yet written to disk */
+  /** Session change not yet written to disk (place, move, or clear) */
   dirty: boolean;
+  /** Had GPS tags on disk at import — clearing must persist via ExifTool */
+  fileHadGps: boolean;
   takenAt: string | null;
   thumbDataUrl: string | null;
   thumbError: string | null;

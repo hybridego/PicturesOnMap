@@ -1,36 +1,33 @@
 import type { StyleSpecification } from "maplibre-gl";
+import {
+  ESRI_SAT_ATTRIBUTION,
+  ESRI_SAT_TILES,
+  OSM_ATTRIBUTION,
+  OSM_STREET_TILES,
+} from "./tileSources";
 
 /**
- * Inline raster street style (CARTO light / Positron-like).
- *
- * Prefer this over a remote MapLibre style JSON (OpenFreeMap) inside Tauri
- * WKWebView on macOS: vector styles need glyphs/sprites/workers and often leave
- * a solid gray canvas when any step fails silently.
+ * Inline OSM raster street style — keyless (no CARTO / no MapLibre vector CDN).
+ * Reliable in Tauri WKWebView when paired with Leaflet fallback on macOS.
  */
 export function streetStyle(): StyleSpecification {
   return {
     version: 8,
-    name: "pom-street-raster",
+    name: "pom-street-osm",
     sources: {
-      carto: {
+      osm: {
         type: "raster",
-        tiles: [
-          "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
-          "https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
-          "https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
-          "https://d.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
-        ],
+        tiles: [...OSM_STREET_TILES],
         tileSize: 256,
-        attribution:
-          '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>',
-        maxzoom: 20,
+        attribution: OSM_ATTRIBUTION,
+        maxzoom: 19,
       },
     },
     layers: [
       {
-        id: "carto-light",
+        id: "osm-street",
         type: "raster",
-        source: "carto",
+        source: "osm",
       },
     ],
   };
@@ -43,7 +40,6 @@ export const OPENFREEMAP_POSITRON =
 /**
  * Esri World Imagery raster — free for reasonable non-commercial / attribution use.
  * Requires Esri attribution. Not a commercial unlimited satellite license.
- * See README for TOS notes.
  */
 export function satelliteStyle(): StyleSpecification {
   return {
@@ -52,12 +48,9 @@ export function satelliteStyle(): StyleSpecification {
     sources: {
       esri: {
         type: "raster",
-        tiles: [
-          "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        ],
+        tiles: [...ESRI_SAT_TILES],
         tileSize: 256,
-        attribution:
-          "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community",
+        attribution: ESRI_SAT_ATTRIBUTION,
         maxzoom: 19,
       },
     },

@@ -57,19 +57,21 @@ npm run tauri dev
 
 프론트만: `npm run dev` → http://127.0.0.1:43142
 
-### macOS에서 지도가 회색일 때
+### macOS에서 지도가 안 보이거나 “API KEY REQUIRED”일 때
 1. 최신 `main` pull 후 `npm install` → `npm run tauri dev` 재실행  
-   (macOS Tauri는 **Leaflet DOM 타일** 기본)
-2. `*.basemaps.cartocdn.com` / `services.arcgisonline.com` 네트워크 허용
+   (macOS Tauri는 **Leaflet + OSM** 타일 기본; **CARTO는 쓰지 않음**)
+2. `tile.openstreetmap.org` / `services.arcgisonline.com` 네트워크 허용
 3. 개발 URL은 `http://127.0.0.1:43142` (localhost IPv6 혼선 방지)
 
 ## 지도·타일 / TOS
 
-| 용도 | 소스 |
-|------|------|
-| 일반 | CARTO light_all 래스터 |
-| 위성 | Esri World Imagery (attribution 유지, 무제한 상업 라이선스 아님) |
-| 검색 | Nominatim |
+| 용도 | 소스 | 비고 |
+|------|------|------|
+| 일반 | [OSM](https://www.openstreetmap.org/copyright) standard raster (`tile.openstreetmap.org`) | **API 키 불필요.** [Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles/)·attribution 준수 |
+| 위성 | Esri World Imagery | 키 불필요. attribution 유지. 무제한 상업 라이선스 아님 |
+| 검색 | Nominatim | 앱 식별·디바운스 |
+
+CARTO basemaps CDN은 키가 필요해 워터마크 타일을 반환하므로 **사용하지 않습니다.**
 
 ## EXIF 쓰기
 

@@ -3,6 +3,12 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { breadcrumbCoords } from "../lib/timeAbsorb";
 import { bearingBetween, fovWedgeLatLngs } from "../lib/directionWedge";
+import {
+  ESRI_SAT_ATTRIBUTION,
+  ESRI_SAT_URL,
+  OSM_ATTRIBUTION,
+  OSM_STREET_URL_SUBDOMAINS,
+} from "../lib/tileSources";
 import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
 
 type Props = {
@@ -18,25 +24,19 @@ type Props = {
   onDirectionChange: (id: string, degrees: number) => void;
 };
 
-const STREET_URL =
-  "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png";
-const SAT_URL =
-  "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-
 function layerFor(mode: BaseMapMode): L.TileLayer {
   if (mode === "satellite") {
-    return L.tileLayer(SAT_URL, {
-      attribution:
-        "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community",
+    return L.tileLayer(ESRI_SAT_URL, {
+      attribution: ESRI_SAT_ATTRIBUTION,
       maxZoom: 19,
       crossOrigin: true,
     });
   }
-  return L.tileLayer(STREET_URL, {
-    subdomains: "abcd",
-    attribution:
-      '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>',
-    maxZoom: 20,
+  // OSM standard — keyless (CARTO CDN requires an API key and shows watermarks).
+  return L.tileLayer(OSM_STREET_URL_SUBDOMAINS, {
+    subdomains: "abc",
+    attribution: OSM_ATTRIBUTION,
+    maxZoom: 19,
     crossOrigin: true,
   });
 }

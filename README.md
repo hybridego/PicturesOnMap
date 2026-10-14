@@ -3,6 +3,14 @@
 사진을 지도에 놓고 GPS만 EXIF에 심는 가벼운 데스크톱 지오태그 앱입니다.  
 Lightroom Map 워크플로만 떼어낸 **산뜻한 라이트 UI**.
 
+## 저장소
+
+- **권장 (GitHub):** 아래 [GitHub로 옮기기](#github로-옮기기) 명령을 한 번 실행하면  
+  `https://github.com/<your-user>/PicturesOnMap` 가 정식 원본이 됩니다.
+- **임시 Origin (현재 에이전트 푸시처):** `origin.cursor.com` 상의 tmp 원격 — 로컬에서 GitHub로 미러한 뒤 Origin만 쓰지 마세요.
+
+지도 회색 버그 수정 커밋: `3a45313` (`fix: macOS blank map — Leaflet default + raster styles`).
+
 ## 기능
 
 ### 1차 — 핵심 루프
@@ -94,3 +102,52 @@ npm run tauri build
 ## 비목표
 
 카탈로그 DB, 사진 편집, 클라우드 동기화, 소셜 공유
+
+## GitHub로 옮기기
+
+이 클라우드 에이전트 환경에는 **GitHub CLI 로그인(`gh auth`)이 없어** `lio-jeon` / `hybridego` 계정으로 레포를 대신 만들 수 없습니다.  
+Mac에서 **한 번** 아래를 실행하세요 (GitHub 계정은 `gh auth status`로 확인 — 이메일이 `hybridego@…`이면 보통 [`hybridego`](https://github.com/hybridego)).
+
+```bash
+# 1) GitHub 로그인 (브라우저)
+gh auth login -h github.com -p https -w
+gh api user --jq .login   # 예: hybridego
+
+# 2) 정식 레포 생성 + 현재 앱(main, 지도 수정 포함) 푸시
+#    이미 clone 되어 있으면 그 디렉터리에서; 아니면 Origin/로컬 사본에서:
+cd /path/to/PicturesOnMap
+git checkout main
+git pull   # 최신 (커밋 3a45313 포함)
+
+OWNER="$(gh api user --jq .login)"
+gh repo create PicturesOnMap --private --source=. --remote=github --push
+# 공개로 두려면 --public
+
+# 3) 기본 원격을 GitHub로 전환
+git remote rename origin origin-tmp   # Origin tmp 백업(선택)
+git remote rename github origin
+git branch -M main
+git push -u origin main
+
+echo "Clone URL: https://github.com/${OWNER}/PicturesOnMap.git"
+```
+
+이미 Origin만 보고 있는 기존 Mac 클론:
+
+```bash
+cd /path/to/existing-clone
+git fetch origin
+git checkout main
+git pull origin main          # 지도 수정 포함
+# 위 2)~3) 로 github 원격 추가 후 origin 교체
+```
+
+새 머신에서 GitHub만 클론:
+
+```bash
+git clone https://github.com/<OWNER>/PicturesOnMap.git
+cd PicturesOnMap
+npm install
+brew install exiftool         # macOS
+npm run tauri dev
+```

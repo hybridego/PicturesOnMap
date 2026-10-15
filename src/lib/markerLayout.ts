@@ -8,7 +8,10 @@ export function coordKey(gps: GpsPoint): string {
 
 export type StackInfo = { index: number; total: number; peers: Photo[] };
 
-/** Group placed photos that share the same GPS (batch place / identical coords). */
+/**
+ * Group placed photos that share the same GPS (batch place / identical coords).
+ * Lightroom-style: one marker + count for the group — never fake screen offsets.
+ */
 export function stackInfoById(photos: Photo[]): Map<string, StackInfo> {
   const placed = photos.filter((p) => p.gps);
   const groups = new Map<string, Photo[]>();
@@ -28,18 +31,4 @@ export function stackInfoById(photos: Photo[]): Map<string, StackInfo> {
     });
   }
   return out;
-}
-
-/**
- * Screen-space spiral offset in CSS pixels (converted by the map to lat/lng).
- * Keeps stacked pins separable at any zoom.
- */
-export function stackPixelOffset(
-  index: number,
-  total: number,
-): { x: number; y: number } {
-  if (total <= 1) return { x: 0, y: 0 };
-  const angle = (2 * Math.PI * index) / total - Math.PI / 2;
-  const r = 26 + Math.min(total, 10) * 10;
-  return { x: r * Math.cos(angle), y: r * Math.sin(angle) };
 }

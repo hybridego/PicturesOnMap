@@ -8,7 +8,14 @@ import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
 import { styleForBaseMap } from "../lib/mapStyles";
 import { breadcrumbCoords } from "../lib/timeAbsorb";
 import { bearingBetween, fovWedgeRing } from "../lib/directionWedge";
-import { stackInfoById, stackPixelOffset } from "../lib/markerLayout";
+import { stackInfoById } from "../lib/markerLayout";
+import {
+  cancelPlaceDrag,
+  endPlaceDrag,
+  getPlaceDrag,
+  POM_PHOTO_DRAG_MIME,
+  readPhotoDragIds,
+} from "../lib/placeDrag";
 import { mapCanvasLooksBlank } from "../lib/webgl";
 
 type Props = {
@@ -170,6 +177,7 @@ export function MapView({
     );
 
     map.on("click", "clusters", async (e) => {
+      e.originalEvent.stopPropagation();
       const feature = e.features?.[0];
       if (!feature || feature.geometry.type !== "Point") return;
       const source = map.getSource("photos") as GeoJSONSource;
@@ -212,10 +220,36 @@ export function MapView({
       map.getCanvas().style.cursor = placingRef.current ? "crosshair" : "";
     });
 
+    const el = containerRef.current;
+    const onPointerUp = (ev: PointerEvent) => {
+      if (!getPlaceDrag() || !el || !mapRef.current) return;
+      const rect = el.getBoundingClientRect();
+      const over =
+        ev.clientX >= rect.left &&
+        ev.clientX <= rect.right &&
+        ev.clientY >= rect.top &&
+        ev.clientY <= rect.bottom;
+      if (!over) return;
+      const sess = endPlaceDrag();
+      if (!sess?.ids.length) return;
+      const point = mapRef.current.unproject([
+        ev.clientX - rect.left,
+        ev.clientY - rect.top,
+      ]);
+      onDropPhotosRef.current(sess.ids, { lat: point.lat, lon: point.lng });
+    };
+    const onPointerCancel = () => {
+      if (getPlaceDrag()) cancelPlaceDrag();
+    };
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerCancel, true);
+
     return () => {
       window.clearTimeout(watchdog);
       resizeTimers.forEach((t) => window.clearTimeout(t));
       ro?.disconnect();
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerCancel, true);
       markersRef.current.forEach((m) => m.remove());
       markersRef.current.clear();
       map.remove();
@@ -260,6 +294,7 @@ export function MapView({
         markersRef.current,
         dragOriginRef.current,
         (id, additive) => onPinClickRef.current(id, additive),
+        (ids) => onClusterClickRef.current(ids),
         (id, deg) => onDirectionChangeRef.current(id, deg),
       );
       syncOverlays(map, photos, showBreadcrumb);
@@ -272,6 +307,7 @@ export function MapView({
         markersRef.current,
         dragOriginRef.current,
         (id, additive) => onPinClickRef.current(id, additive),
+        (ids) => onClusterClickRef.current(ids),
         (id, deg) => onDirectionChangeRef.current(id, deg),
       );
     };
@@ -307,26 +343,25 @@ export function MapView({
       ref={containerRef}
       className="absolute inset-0 z-0 bg-[#e8eef2]"
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes("application/x-pom-photos")) {
+        const types = e.dataTransfer.types;
+        if (
+          types.includes(POM_PHOTO_DRAG_MIME) ||
+          types.includes("text/plain")
+        ) {
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
         }
       }}
       onDrop={(e) => {
-        const raw = e.dataTransfer.getData("application/x-pom-photos");
-        if (!raw || !mapRef.current) return;
+        const ids = readPhotoDragIds(e.dataTransfer);
+        if (!ids?.length || !mapRef.current) return;
         e.preventDefault();
-        try {
-          const ids = JSON.parse(raw) as string[];
-          const rect = mapRef.current.getCanvas().getBoundingClientRect();
-          const point = mapRef.current.unproject([
-            e.clientX - rect.left,
-            e.clientY - rect.top,
-          ]);
-          onDropPhotosRef.current(ids, { lat: point.lat, lon: point.lng });
-        } catch {
-          /* ignore */
-        }
+        const rect = mapRef.current.getCanvas().getBoundingClientRect();
+        const point = mapRef.current.unproject([
+          e.clientX - rect.left,
+          e.clientY - rect.top,
+        ]);
+        onDropPhotosRef.current(ids, { lat: point.lat, lon: point.lng });
       }}
     />
   );
@@ -338,8 +373,9 @@ function ensurePhotoLayers(map: MlMap) {
     type: "geojson",
     data: toFeatureCollection([], new Set()),
     cluster: true,
-    clusterMaxZoom: 14,
-    clusterRadius: 52,
+    // Keep same/near spots clustered until very close — no fake spiral offsets.
+    clusterMaxZoom: 18,
+    clusterRadius: 56,
   });
   map.addLayer({
     id: "clusters",
@@ -461,21 +497,15 @@ function syncHtmlMarkers(
   markers: globalThis.Map<string, maplibregl.Marker>,
   dragOrigins: globalThis.Map<string, GpsPoint>,
   onPinClick: (id: string, additive: boolean) => void,
+  onClusterClick: (ids: string[]) => void,
   onDirectionChange: (id: string, degrees: number) => void,
 ) {
   const placed = photos.filter((p) => p.gps);
-  const keep = new Set(placed.map((p) => p.id));
   const stacks = stackInfoById(photos);
 
-  const shownLngLat = (photo: Photo): [number, number] => {
-    const gps = photo.gps!;
-    const info = stacks.get(photo.id);
-    if (!info || info.total <= 1) return [gps.lon, gps.lat];
-    const pt = map.project([gps.lon, gps.lat]);
-    const off = stackPixelOffset(info.index, info.total);
-    const ll = map.unproject([pt.x + off.x, pt.y + off.y]);
-    return [ll.lng, ll.lat];
-  };
+  // One HTML pin per identical GPS (lead of stack). Never spiral-offset.
+  const leads = placed.filter((p) => (stacks.get(p.id)?.index ?? 0) === 0);
+  const keep = new Set(leads.map((p) => p.id));
 
   for (const [id, marker] of markers) {
     if (!keep.has(id)) {
@@ -491,14 +521,16 @@ function syncHtmlMarkers(
       if (id) unclusteredIds.add(String(id));
     }
   } else {
-    for (const p of placed) unclusteredIds.add(p.id);
+    for (const p of leads) unclusteredIds.add(p.id);
   }
 
-  for (const photo of placed) {
-    const selected = selectedIds.has(photo.id);
-    const visible = unclusteredIds.has(photo.id);
-    const shown = shownLngLat(photo);
-    const stack = stacks.get(photo.id)?.total ?? 1;
+  for (const photo of leads) {
+    const stack = stacks.get(photo.id)!;
+    const peerIds = stack.peers.map((p) => p.id);
+    const selected = peerIds.some((id) => selectedIds.has(id));
+    // Show HTML thumb only when geo-cluster released this lead (or stack).
+    const visible = peerIds.some((id) => unclusteredIds.has(id));
+    const shown: [number, number] = [photo.gps!.lon, photo.gps!.lat];
     let marker = markers.get(photo.id);
     if (!marker) {
       const el = document.createElement("button");
@@ -508,7 +540,8 @@ function syncHtmlMarkers(
         "border:0;background:transparent;padding:0;cursor:grab;filter:drop-shadow(0 8px 16px rgba(26,35,48,.18));";
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        onPinClick(photo.id, ev.metaKey || ev.ctrlKey);
+        if (peerIds.length > 1) onClusterClick(peerIds);
+        else onPinClick(photo.id, ev.metaKey || ev.ctrlKey);
       });
       marker = new maplibregl.Marker({
         element: el,
@@ -530,7 +563,7 @@ function syncHtmlMarkers(
         );
       });
       marker.on("dragend", () => {
-        marker!.setLngLat(shownLngLat(photo));
+        marker!.setLngLat([photo.gps!.lon, photo.gps!.lat]);
         dragOrigins.delete(photo.id);
       });
       markers.set(photo.id, marker);
@@ -540,7 +573,7 @@ function syncHtmlMarkers(
 
     const el = marker.getElement();
     el.style.display = visible ? "block" : "none";
-    if (visible) el.innerHTML = pinHtml(photo, selected, stack);
+    if (visible) el.innerHTML = pinHtml(photo, selected, stack.total);
   }
 }
 

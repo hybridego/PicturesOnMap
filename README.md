@@ -25,7 +25,8 @@ git pull origin main
 
 ### 1–3차
 - JPEG / PNG / HEIC 가져오기, 일괄 배치, 미배치 필터, GPS 저장
-- 주소 검색, 클러스터, fly-to, 지도/위성, GPX 매칭
+- 주소 검색, **Lightroom식 클러스터**(같은/근처 좌표 → 숫자 배지 하나, 클릭=전체 선택), fly-to, 지도/위성, GPX 매칭
+- **필름→지도 배치**: macOS Tauri는 HTML5 DnD 대신 **포인터 드래그**(mousedown→이동→mouseup)로 바로 배치
 
 ### 4차 A
 - **mtime 보존** — ExifTool `-P` **기본 ON** (헤더 토글)

@@ -61,6 +61,7 @@ export function MapCanvas(props: Props) {
           placing={props.placing}
           showBreadcrumb={props.showBreadcrumb}
           onMapClick={props.onMapClick}
+          onClusterClick={props.onClusterClick}
           onPinClick={props.onPinClick}
           onDropPhotos={props.onDropPhotos}
           onDirectionChange={props.onDirectionChange}

@@ -1,4 +1,12 @@
+import { useRef } from "react";
 import type { Photo } from "../lib/types";
+import {
+  cancelPlaceDrag,
+  idsForFilmstripDrag,
+  POM_PHOTO_DRAG_MIME,
+  startPlaceDrag,
+  updatePlaceDrag,
+} from "../lib/placeDrag";
 
 type Props = {
   photos: Photo[];
@@ -11,6 +19,8 @@ type Props = {
   totalCount: number;
 };
 
+const DRAG_THRESHOLD_PX = 6;
+
 export function Filmstrip({
   photos,
   selectedIds,
@@ -21,6 +31,15 @@ export function Filmstrip({
   onClearLocation,
   totalCount,
 }: Props) {
+  const pointerDragRef = useRef<{
+    photoId: string;
+    startX: number;
+    startY: number;
+    active: boolean;
+    pointerId: number;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-4">
       <div className="pointer-events-auto pom-fade-up mx-auto max-w-[1400px] rounded-3xl border border-[var(--pom-line)] bg-white/92 p-3 shadow-[var(--pom-shadow)] backdrop-blur-md">
@@ -73,29 +92,92 @@ export function Filmstrip({
                 >
                   <button
                     type="button"
+                    // Keep HTML5 DnD as secondary (desktop browsers); pointer is primary for Tauri.
                     draggable
                     onDragStart={(e) => {
-                      // Always place the dragged photo. If it is already part of
-                      // a multi-selection, place the whole selection.
-                      const ids =
-                        selectedIds.has(photo.id) && selectedIds.size > 1
-                          ? Array.from(selectedIds)
-                          : [photo.id];
+                      const ids = idsForFilmstripDrag(photo.id, selectedIds);
                       const payload = JSON.stringify(ids);
-                      e.dataTransfer.setData(
-                        "application/x-pom-photos",
-                        payload,
-                      );
+                      e.dataTransfer.setData(POM_PHOTO_DRAG_MIME, payload);
                       e.dataTransfer.setData("text/plain", payload);
                       e.dataTransfer.effectAllowed = "copy";
+                      // Avoid fighting pointer session if both fire.
+                      cancelPlaceDrag();
                     }}
-                    onClick={(e) =>
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      pointerDragRef.current = {
+                        photoId: photo.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        active: false,
+                        pointerId: e.pointerId,
+                      };
+                      try {
+                        (e.currentTarget as HTMLElement).setPointerCapture(
+                          e.pointerId,
+                        );
+                      } catch {
+                        /* */
+                      }
+                    }}
+                    onPointerMove={(e) => {
+                      const st = pointerDragRef.current;
+                      if (!st || st.photoId !== photo.id) return;
+                      if (st.pointerId !== e.pointerId) return;
+                      const dx = e.clientX - st.startX;
+                      const dy = e.clientY - st.startY;
+                      if (!st.active) {
+                        if (dx * dx + dy * dy < DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) {
+                          return;
+                        }
+                        st.active = true;
+                        suppressClickRef.current = true;
+                        const ids = idsForFilmstripDrag(photo.id, selectedIds);
+                        startPlaceDrag(
+                          ids,
+                          e.clientX,
+                          e.clientY,
+                          photo.thumbDataUrl ?? undefined,
+                        );
+                      } else {
+                        updatePlaceDrag(e.clientX, e.clientY);
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      const st = pointerDragRef.current;
+                      if (st?.pointerId === e.pointerId) {
+                        // Map handlers (capture) place on pointerup if over map.
+                        // If we never crossed threshold, just clear tracking.
+                        if (!st.active) {
+                          cancelPlaceDrag();
+                        }
+                        pointerDragRef.current = null;
+                      }
+                      try {
+                        (e.currentTarget as HTMLElement).releasePointerCapture(
+                          e.pointerId,
+                        );
+                      } catch {
+                        /* */
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      pointerDragRef.current = null;
+                      cancelPlaceDrag();
+                    }}
+                    onClick={(e) => {
+                      if (suppressClickRef.current) {
+                        suppressClickRef.current = false;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        return;
+                      }
                       onSelect(photo.id, {
                         additive: e.metaKey || e.ctrlKey,
                         range: e.shiftKey,
-                      })
-                    }
-                    className={`block h-[88px] w-[120px] overflow-hidden rounded-xl border-2 transition ${
+                      });
+                    }}
+                    className={`block h-[88px] w-[120px] overflow-hidden rounded-xl border-2 transition touch-none select-none ${
                       selected
                         ? "border-[var(--pom-accent)] shadow-[0_0_0_3px_rgba(47,158,154,0.2)]"
                         : "border-transparent hover:border-[var(--pom-line)]"
@@ -110,7 +192,7 @@ export function Filmstrip({
                       <img
                         src={photo.thumbDataUrl}
                         alt={photo.name}
-                        className="h-full w-full object-cover"
+                        className="pointer-events-none h-full w-full object-cover"
                         draggable={false}
                       />
                     ) : (
@@ -120,7 +202,6 @@ export function Filmstrip({
                     )}
                   </button>
 
-                  {/* Status badge: 미배치 | 미저장 (never “미지정”) */}
                   {!placed && (
                     <span className="absolute left-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
                       미배치

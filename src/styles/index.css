@@ -196,6 +196,32 @@ input {
   box-shadow: 0 2px 6px rgba(26, 35, 48, 0.2);
 }
 
+/* Lightroom-style cluster count (leaflet.markercluster) */
+.pom-cluster-icon.leaflet-div-icon {
+  background: transparent !important;
+  border: 0 !important;
+}
+
+.pom-cluster-badge {
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: #2f9e9a;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  border: 3px solid #fff;
+  box-shadow: 0 8px 18px rgba(26, 35, 48, 0.22);
+}
+
+.pom-leaflet .marker-cluster {
+  background: transparent !important;
+}
+
+.pom-place-drag-ghost {
+  will-change: left, top;
+}
+
 .pom-filmstrip::-webkit-scrollbar {
   height: 8px;
 }

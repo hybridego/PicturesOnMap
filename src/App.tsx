@@ -9,9 +9,11 @@ import { SaveModal } from "./components/SaveModal";
 import { GpxPanel } from "./components/GpxPanel";
 import { QuickView } from "./components/QuickView";
 import { AbsorbDialog } from "./components/AbsorbDialog";
+import { PlaceDragGhost } from "./components/PlaceDragGhost";
 import { usePhotos } from "./hooks/usePhotos";
 import { loadSettings, saveSettings } from "./lib/settings";
 import { proposeTimeAbsorb } from "./lib/timeAbsorb";
+import { cancelPlaceDrag, getPlaceDrag } from "./lib/placeDrag";
 import {
   checkBackend,
   isTauri,
@@ -113,6 +115,25 @@ export default function App() {
     })();
     return () => unlisten?.();
   }, [photosApi]);
+
+  // Escape / drop-outside-map cancels pointer place-drag.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && getPlaceDrag()) cancelPlaceDrag();
+    };
+    const onUp = () => {
+      // Map capture handlers place first; leftover session = missed the map.
+      queueMicrotask(() => {
+        if (getPlaceDrag()) cancelPlaceDrag();
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, []);
 
   // Keyboard: copy/paste GPS, Space quickview
   useEffect(() => {
@@ -246,10 +267,10 @@ export default function App() {
   const statusHint = useMemo(() => {
     if (photosApi.importing) return "사진을 가져오는 중…";
     if (placing) {
-      return `선택 ${photosApi.selectedIds.size}장 · 클릭 배치 · 드래그는 선택 없이 바로 배치 · Delete 위치 지움`;
+      return `선택 ${photosApi.selectedIds.size}장 · 지도 클릭 배치 · 필름 드래그=바로 배치 · Delete 위치 지움`;
     }
     if (photosApi.photos.length) {
-      return "필름에서 지도로 드래그=바로 배치 · ⌘⇧C/V · Space 퀵뷰 · Delete 위치 지움";
+      return "필름→지도 드래그로 바로 배치 · 같은 좌표는 숫자 배지 클러스터 · ⌘⇧C/V · Space · Delete";
     }
     return null;
   }, [photosApi.importing, photosApi.photos.length, photosApi.selectedIds.size, placing]);
@@ -370,6 +391,7 @@ export default function App() {
       )}
 
       <QuickView photo={quickViewPhoto} open={quickViewOpen} />
+      <PlaceDragGhost />
 
       <Filmstrip
         photos={photosApi.visiblePhotos}

@@ -1,9 +1,18 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import "leaflet.markercluster";
+import "leaflet.markercluster/dist/MarkerCluster.css";
+import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import { breadcrumbCoords } from "../lib/timeAbsorb";
 import { bearingBetween, fovWedgeLatLngs } from "../lib/directionWedge";
-import { stackInfoById, stackPixelOffset } from "../lib/markerLayout";
+import {
+  cancelPlaceDrag,
+  endPlaceDrag,
+  getPlaceDrag,
+  POM_PHOTO_DRAG_MIME,
+  readPhotoDragIds,
+} from "../lib/placeDrag";
 import {
   ESRI_SAT_ATTRIBUTION,
   ESRI_SAT_URL,
@@ -20,28 +29,13 @@ type Props = {
   placing: boolean;
   showBreadcrumb: boolean;
   onMapClick: (gps: GpsPoint) => void;
+  onClusterClick: (ids: string[]) => void;
   onPinClick: (id: string, additive: boolean) => void;
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
   onDirectionChange: (id: string, degrees: number) => void;
 };
 
-/** Prefer text/plain — WKWebView/Safari often blanks custom MIME getData(). */
-export const POM_PHOTO_DRAG_MIME = "application/x-pom-photos";
-
-export function readPhotoDragIds(dt: DataTransfer): string[] | null {
-  const raw =
-    dt.getData(POM_PHOTO_DRAG_MIME) ||
-    dt.getData("text/plain") ||
-    dt.getData("Text");
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return null;
-    return parsed.map(String).filter(Boolean);
-  } catch {
-    return null;
-  }
-}
+type PomMarker = L.Marker & { pomId?: string };
 
 function layerFor(mode: BaseMapMode): L.TileLayer {
   if (mode === "satellite") {
@@ -59,16 +53,12 @@ function layerFor(mode: BaseMapMode): L.TileLayer {
   });
 }
 
-function pinHtml(photo: Photo, selected: boolean, stackCount: number) {
+function pinHtml(photo: Photo, selected: boolean) {
   const border = selected ? "#2f9e9a" : "#ffffff";
   const thumb = photo.thumbDataUrl
     ? `<img class="pom-leaflet-pin-img" src="${photo.thumbDataUrl}" alt="" draggable="false" />`
     : `<div class="pom-leaflet-pin-fallback">${escapeHtml(photo.name.slice(0, 3))}</div>`;
-  const badge =
-    stackCount > 1
-      ? `<span class="pom-leaflet-stack-badge">${stackCount}</span>`
-      : "";
-  return `<div class="pom-leaflet-pin-inner" style="border-color:${border}">${thumb}${badge}<span class="pom-leaflet-pin-dot"></span></div>`;
+  return `<div class="pom-leaflet-pin-inner" style="border-color:${border}">${thumb}<span class="pom-leaflet-pin-dot"></span></div>`;
 }
 
 function escapeHtml(s: string) {
@@ -79,6 +69,29 @@ function escapeHtml(s: string) {
     .replace(/"/g, "&quot;");
 }
 
+function clusterIcon(count: number): L.DivIcon {
+  const size = count >= 30 ? 48 : count >= 10 ? 42 : 36;
+  return L.divIcon({
+    html: `<div class="pom-cluster-badge" style="width:${size}px;height:${size}px">${count}</div>`,
+    className: "pom-cluster-icon",
+    iconSize: L.point(size, size),
+    iconAnchor: L.point(size / 2, size / 2),
+  });
+}
+
+function clientToLatLng(
+  map: L.Map,
+  el: HTMLElement,
+  clientX: number,
+  clientY: number,
+): GpsPoint {
+  const rect = el.getBoundingClientRect();
+  const ll = map.containerPointToLatLng(
+    L.point(clientX - rect.left, clientY - rect.top),
+  );
+  return { lat: ll.lat, lon: ll.lng };
+}
+
 export function MapViewFallback({
   photos,
   selectedIds,
@@ -87,6 +100,7 @@ export function MapViewFallback({
   placing,
   showBreadcrumb,
   onMapClick,
+  onClusterClick,
   onPinClick,
   onDropPhotos,
   onDirectionChange,
@@ -94,12 +108,13 @@ export function MapViewFallback({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.TileLayer | null>(null);
-  const markerGroupRef = useRef<L.LayerGroup | null>(null);
-  const markersRef = useRef<Map<string, L.Marker>>(new Map());
+  const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
+  const markersRef = useRef<Map<string, PomMarker>>(new Map());
   const trailRef = useRef<L.Polyline | null>(null);
   const wedgesRef = useRef<Map<string, L.Polygon>>(new Map());
   const baseMapRef = useRef<BaseMapMode | null>(null);
   const onMapClickRef = useRef(onMapClick);
+  const onClusterClickRef = useRef(onClusterClick);
   const onPinClickRef = useRef(onPinClick);
   const onDropPhotosRef = useRef(onDropPhotos);
   const onDirectionChangeRef = useRef(onDirectionChange);
@@ -108,6 +123,7 @@ export function MapViewFallback({
 
   useEffect(() => {
     onMapClickRef.current = onMapClick;
+    onClusterClickRef.current = onClusterClick;
     onPinClickRef.current = onPinClick;
     onDropPhotosRef.current = onDropPhotos;
     onDirectionChangeRef.current = onDirectionChange;
@@ -120,6 +136,7 @@ export function MapViewFallback({
     const map = L.map(el, {
       center: [36.5, 127.0],
       zoom: 6,
+      maxZoom: 19,
       zoomControl: true,
     });
     const layer = layerFor("map");
@@ -127,8 +144,30 @@ export function MapViewFallback({
     layerRef.current = layer;
     baseMapRef.current = "map";
 
-    const markerGroup = L.layerGroup().addTo(map);
-    markerGroupRef.current = markerGroup;
+    const clusters = L.markerClusterGroup({
+      maxClusterRadius: 56,
+      showCoverageOnHover: false,
+      // Click = select all (Lightroom). Zoom is how clusters split/merge.
+      zoomToBoundsOnClick: false,
+      spiderfyOnMaxZoom: false,
+      animate: true,
+      iconCreateFunction: (cluster) =>
+        clusterIcon(cluster.getChildCount()),
+    });
+    clusters.addTo(map);
+    clusterRef.current = clusters;
+
+    clusters.on("clusterclick", (e) => {
+      const cluster = (e as L.LeafletMouseEvent & {
+        layer: L.MarkerCluster;
+      }).layer;
+      L.DomEvent.stopPropagation(e);
+      const ids = cluster
+        .getAllChildMarkers()
+        .map((m: L.Marker) => (m as PomMarker).pomId)
+        .filter((id: string | undefined): id is string => !!id);
+      if (ids.length) onClusterClickRef.current(ids);
+    });
 
     map.on("click", (e) => {
       if (!placingRef.current) return;
@@ -136,7 +175,6 @@ export function MapViewFallback({
     });
 
     const onDragOver = (ev: DragEvent) => {
-      // Always allow drop on the map while dragging files/photos from the strip.
       ev.preventDefault();
       if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
     };
@@ -151,6 +189,27 @@ export function MapViewFallback({
     };
     el.addEventListener("dragover", onDragOver);
     el.addEventListener("drop", onDrop);
+
+    // Pointer place-drag (primary path for macOS Tauri WKWebView).
+    const onPointerUp = (ev: PointerEvent) => {
+      if (!getPlaceDrag()) return;
+      const rect = el.getBoundingClientRect();
+      const over =
+        ev.clientX >= rect.left &&
+        ev.clientX <= rect.right &&
+        ev.clientY >= rect.top &&
+        ev.clientY <= rect.bottom;
+      if (!over) return;
+      const sess = endPlaceDrag();
+      if (!sess?.ids.length) return;
+      const gps = clientToLatLng(map, el, ev.clientX, ev.clientY);
+      onDropPhotosRef.current(sess.ids, gps);
+    };
+    const onPointerCancel = () => {
+      if (getPlaceDrag()) cancelPlaceDrag();
+    };
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerCancel, true);
 
     mapRef.current = map;
 
@@ -170,10 +229,12 @@ export function MapViewFallback({
       ro?.disconnect();
       el.removeEventListener("dragover", onDragOver);
       el.removeEventListener("drop", onDrop);
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerCancel, true);
       markersRef.current.clear();
       wedgesRef.current.clear();
       trailRef.current = null;
-      markerGroupRef.current = null;
+      clusterRef.current = null;
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
@@ -198,24 +259,14 @@ export function MapViewFallback({
 
   useEffect(() => {
     const map = mapRef.current;
-    const group = markerGroupRef.current;
-    if (!map || !group) return;
+    const clusters = clusterRef.current;
+    if (!map || !clusters) return;
 
     const keep = new Set(photos.filter((p) => p.gps).map((p) => p.id));
-    const stacks = stackInfoById(photos);
-
-    const shownLatLng = (photo: Photo): L.LatLng => {
-      const gps = photo.gps!;
-      const info = stacks.get(photo.id);
-      if (!info || info.total <= 1) return L.latLng(gps.lat, gps.lon);
-      const pt = map.latLngToLayerPoint([gps.lat, gps.lon]);
-      const off = stackPixelOffset(info.index, info.total);
-      return map.layerPointToLatLng(L.point(pt.x + off.x, pt.y + off.y));
-    };
 
     for (const [id, m] of markersRef.current) {
       if (!keep.has(id)) {
-        group.removeLayer(m);
+        clusters.removeLayer(m);
         markersRef.current.delete(id);
         const w = wedgesRef.current.get(id);
         if (w) {
@@ -228,38 +279,35 @@ export function MapViewFallback({
     for (const photo of photos) {
       if (!photo.gps) continue;
       const selected = selectedIds.has(photo.id);
-      const shown = shownLatLng(photo);
-      const stack = stacks.get(photo.id)?.total ?? 1;
+      const latlng = L.latLng(photo.gps.lat, photo.gps.lon);
       const icon = L.divIcon({
         className: "pom-leaflet-pin",
-        html: pinHtml(photo, selected, stack),
+        html: pinHtml(photo, selected),
         iconSize: [52, 64],
         iconAnchor: [26, 64],
       });
 
       let marker = markersRef.current.get(photo.id);
-      const onMap = marker != null && group.hasLayer(marker);
+      const onMap = marker != null && clusters.hasLayer(marker);
 
       if (!marker || !onMap) {
         if (marker) {
           try {
-            group.removeLayer(marker);
+            clusters.removeLayer(marker);
           } catch {
             /* orphaned */
           }
         }
-        marker = L.marker(shown, {
+        marker = L.marker(latlng, {
           icon,
           draggable: true,
           keyboard: false,
           riseOnHover: true,
           zIndexOffset: selected ? 800 : 400,
-          title:
-            stack > 1
-              ? `${photo.name} · 같은 좌표 ${stack}장`
-              : photo.name,
-        });
-        marker.addTo(group);
+          title: photo.name,
+        }) as PomMarker;
+        marker.pomId = photo.id;
+        clusters.addLayer(marker);
         marker.on("click", (e) => {
           L.DomEvent.stopPropagation(e);
           const oe = e.originalEvent as MouseEvent;
@@ -278,13 +326,27 @@ export function MapViewFallback({
           );
         });
         marker.on("dragend", () => {
-          marker!.setLatLng(shownLatLng(photo));
+          // Snap back — direction-only drag; relocate via filmstrip drop.
+          const gps = photo.gps;
+          if (gps) marker!.setLatLng([gps.lat, gps.lon]);
           dragOriginRef.current.delete(photo.id);
+          clusters.refreshClusters(marker!);
         });
         markersRef.current.set(photo.id, marker);
       } else {
         const dragging = dragOriginRef.current.has(photo.id);
-        if (!dragging) marker.setLatLng(shown);
+        if (!dragging) {
+          const cur = marker.getLatLng();
+          if (
+            Math.abs(cur.lat - photo.gps.lat) > 1e-9 ||
+            Math.abs(cur.lng - photo.gps.lon) > 1e-9
+          ) {
+            // Move through cluster group so stacks recompute.
+            clusters.removeLayer(marker);
+            marker.setLatLng(latlng);
+            clusters.addLayer(marker);
+          }
+        }
         marker.setIcon(icon);
         marker.setZIndexOffset(selected ? 800 : 400);
       }
@@ -317,33 +379,8 @@ export function MapViewFallback({
       }
     }
 
+    clusters.refreshClusters();
     map.invalidateSize({ pan: false });
-
-    const reposition = () => {
-      const stacksNow = stackInfoById(photos);
-      for (const photo of photos) {
-        if (!photo.gps) continue;
-        const marker = markersRef.current.get(photo.id);
-        if (!marker || dragOriginRef.current.has(photo.id)) continue;
-        const info = stacksNow.get(photo.id);
-        const gps = photo.gps;
-        if (!info || info.total <= 1) {
-          marker.setLatLng([gps.lat, gps.lon]);
-          continue;
-        }
-        const pt = map.latLngToLayerPoint([gps.lat, gps.lon]);
-        const off = stackPixelOffset(info.index, info.total);
-        marker.setLatLng(
-          map.layerPointToLatLng(L.point(pt.x + off.x, pt.y + off.y)),
-        );
-      }
-    };
-    map.on("zoomend", reposition);
-    map.on("moveend", reposition);
-    return () => {
-      map.off("zoomend", reposition);
-      map.off("moveend", reposition);
-    };
   }, [photos, selectedIds]);
 
   useEffect(() => {

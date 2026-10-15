@@ -202,14 +202,19 @@ export function Filmstrip({
                     )}
                   </button>
 
+                  {/* Labels: no GPS → 미배치; placed+dirty → 미저장 (never the rejected unassigned wording). */}
                   {!placed && (
-                    <span className="absolute left-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                    <span
+                      data-pom-badge="unplaced"
+                      className="absolute left-1.5 top-1.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[11px] font-semibold tracking-tight text-white"
+                    >
                       미배치
                     </span>
                   )}
                   {placed && photo.dirty && (
                     <span
-                      className="absolute left-1.5 top-1.5 rounded-full bg-white/95 px-1.5 py-0.5 text-[10px] font-medium text-[var(--pom-accent-strong)]"
+                      data-pom-badge="unsaved"
+                      className="absolute left-1.5 top-1.5 rounded-full bg-white/95 px-1.5 py-0.5 text-[11px] font-semibold tracking-tight text-[var(--pom-accent-strong)] ring-1 ring-[var(--pom-accent)]/35"
                       title="지도에 배치됨 · 파일에 아직 쓰지 않음"
                     >
                       미저장

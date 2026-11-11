@@ -55,9 +55,10 @@ function layerFor(mode: BaseMapMode): L.TileLayer {
 
 function pinHtml(photo: Photo, selected: boolean) {
   const border = selected ? "#2f9e9a" : "#ffffff";
+  const label = escapeHtml(photo.format.toUpperCase());
   const thumb = photo.thumbUrl
-    ? `<img class="pom-leaflet-pin-img" src="${photo.thumbUrl}" alt="" draggable="false" />`
-    : `<div class="pom-leaflet-pin-fallback">${escapeHtml(photo.name.slice(0, 3))}</div>`;
+    ? `<img class="pom-leaflet-pin-img" src="${photo.thumbUrl}" alt="" draggable="false" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';" /><div class="pom-leaflet-pin-fallback" style="display:none">${label}</div>`
+    : `<div class="pom-leaflet-pin-fallback">${label}</div>`;
   return `<div class="pom-leaflet-pin-inner" style="border-color:${border}">${thumb}<span class="pom-leaflet-pin-dot"></span></div>`;
 }
 

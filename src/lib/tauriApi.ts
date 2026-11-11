@@ -123,6 +123,10 @@ export async function previewPath(path: string): Promise<string> {
   return invoke("preview_path", { path });
 }
 
+export async function prepareSamples(): Promise<string> {
+  return invoke("prepare_samples");
+}
+
 /** Asset URL for high-res preview in Tauri webview. */
 export function photoSrc(path: string): string {
   try {

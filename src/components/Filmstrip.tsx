@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Photo } from "../lib/types";
 import {
   cancelPlaceDrag,
@@ -7,6 +7,7 @@ import {
   startPlaceDrag,
   updatePlaceDrag,
 } from "../lib/placeDrag";
+import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 
 type Props = {
   photos: Photo[];
@@ -15,7 +16,9 @@ type Props = {
   onToggleUnplaced: (v: boolean) => void;
   onSelect: (id: string, opts: { additive?: boolean; range?: boolean }) => void;
   onFlyTo: (id: string) => void;
-  onClearLocation: (id: string) => void;
+  onClearLocations: (ids: string[]) => void;
+  onCopyGps: (id: string) => void;
+  onRevealInFinder: (path: string) => void;
   totalCount: number;
 };
 
@@ -28,7 +31,9 @@ export function Filmstrip({
   onToggleUnplaced,
   onSelect,
   onFlyTo,
-  onClearLocation,
+  onClearLocations,
+  onCopyGps,
+  onRevealInFinder,
   totalCount,
 }: Props) {
   const pointerDragRef = useRef<{
@@ -39,6 +44,60 @@ export function Filmstrip({
     pointerId: number;
   } | null>(null);
   const suppressClickRef = useRef(false);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    photo: Photo;
+  } | null>(null);
+
+  const contextMenuItems = useMemo((): ContextMenuItem[] => {
+    if (!contextMenu) return [];
+    const p = contextMenu.photo;
+    const isPlaced = !!p.gps;
+    const items: ContextMenuItem[] = [];
+
+    if (isPlaced) {
+      items.push({
+        label: "위치로 이동",
+        onClick: () => onFlyTo(p.id),
+      });
+      items.push({
+        label: "좌표 복사",
+        shortcut: "⌘⇧C",
+        onClick: () => onCopyGps(p.id),
+      });
+      items.push({
+        label: "위치 지우기",
+        shortcut: "⌫",
+        danger: true,
+        onClick: () => {
+          const isPartOfMulti = selectedIds.has(p.id) && selectedIds.size > 1;
+          const targetIds = isPartOfMulti
+            ? photos
+                .filter((item) => selectedIds.has(item.id) && item.gps)
+                .map((item) => item.id)
+            : [p.id];
+          onClearLocations(targetIds);
+        },
+      });
+    }
+
+    items.push({
+      label: "Finder에서 보기",
+      dividerBefore: isPlaced,
+      onClick: () => onRevealInFinder(p.path),
+    });
+
+    return items;
+  }, [
+    contextMenu,
+    onClearLocations,
+    onCopyGps,
+    onFlyTo,
+    onRevealInFinder,
+    photos,
+    selectedIds,
+  ]);
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-4">
@@ -85,9 +144,12 @@ export function Filmstrip({
                   key={photo.id}
                   className="relative shrink-0"
                   onContextMenu={(e) => {
-                    if (!placed) return;
                     e.preventDefault();
-                    onClearLocation(photo.id);
+                    e.stopPropagation();
+                    if (!selectedIds.has(photo.id)) {
+                      onSelect(photo.id, { additive: false });
+                    }
+                    setContextMenu({ x: e.clientX, y: e.clientY, photo });
                   }}
                 >
                   <button
@@ -127,7 +189,10 @@ export function Filmstrip({
                       const dx = e.clientX - st.startX;
                       const dy = e.clientY - st.startY;
                       if (!st.active) {
-                        if (dx * dx + dy * dy < DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) {
+                        if (
+                          dx * dx + dy * dy <
+                          DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX
+                        ) {
                           return;
                         }
                         st.active = true;
@@ -138,6 +203,7 @@ export function Filmstrip({
                           e.clientX,
                           e.clientY,
                           photo.thumbUrl ?? undefined,
+                          photo.format,
                         );
                       } else {
                         updatePlaceDrag(e.clientX, e.clientY);
@@ -188,18 +254,7 @@ export function Filmstrip({
                         : `${photo.name} · 미배치`
                     }
                   >
-                    {photo.thumbUrl ? (
-                      <img
-                        src={photo.thumbUrl}
-                        alt={photo.name}
-                        className="pointer-events-none h-full w-full object-cover"
-                        draggable={false}
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-[#e8eef2] px-2 text-center text-[11px] text-[var(--pom-muted)]">
-                        {photo.thumbError ?? photo.name}
-                      </div>
-                    )}
+                    <FilmstripThumb photo={photo} />
                   </button>
 
                   {/* Labels: no GPS → 미배치; placed+dirty → 미저장 (never the rejected unassigned wording). */}
@@ -229,7 +284,7 @@ export function Filmstrip({
                         title="위치 지우기 (Delete)"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onClearLocation(photo.id);
+                          onClearLocations([photo.id]);
                         }}
                       >
                         <ClearIcon />
@@ -253,7 +308,44 @@ export function Filmstrip({
           </div>
         )}
       </div>
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={contextMenuItems}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
+  );
+}
+
+function FilmstripThumb({ photo }: { photo: Photo }) {
+  const [imgError, setImgError] = useState(false);
+  const formatLabel = photo.format.toUpperCase();
+
+  if (!photo.thumbUrl || imgError) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center bg-[#e8eef2] px-1 text-center select-none">
+        <span className="rounded bg-black/10 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-[var(--pom-muted)]">
+          {formatLabel}
+        </span>
+        <span className="mt-1 max-w-[100px] truncate text-[10px] text-[var(--pom-muted)]">
+          {photo.name}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={photo.thumbUrl}
+      alt={photo.name}
+      className="pointer-events-none h-full w-full object-cover"
+      draggable={false}
+      onError={() => setImgError(true)}
+    />
   );
 }
 

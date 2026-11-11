@@ -3,6 +3,7 @@ type Props = {
   onOpenFolder: () => void;
   onLoadSamples?: () => void;
   importing: boolean;
+  importProgress?: { done: number; total: number } | null;
 };
 
 export function EmptyState({
@@ -10,7 +11,13 @@ export function EmptyState({
   onOpenFolder,
   onLoadSamples,
   importing,
+  importProgress,
 }: Props) {
+  const fileButtonText = importing
+    ? importProgress && importProgress.total > 0
+      ? `사진을 가져오는 중… ${importProgress.done}/${importProgress.total}`
+      : "사진을 가져오는 중…"
+    : "파일 열기";
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-6">
       <div className="pointer-events-auto pom-fade-up max-w-lg rounded-3xl border border-[var(--pom-line)] bg-white/90 p-8 text-center shadow-[var(--pom-shadow)] backdrop-blur-md">
@@ -31,7 +38,7 @@ export function EmptyState({
             onClick={onOpenFiles}
             className="rounded-full bg-[var(--pom-accent)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--pom-accent-strong)] disabled:opacity-50"
           >
-            {importing ? "가져오는 중…" : "파일 열기"}
+            {fileButtonText}
           </button>
           <button
             type="button"

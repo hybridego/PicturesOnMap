@@ -228,6 +228,77 @@ async fn preview_path(app: tauri::AppHandle, path: String) -> Result<String, Str
     .map_err(|e| format!("미리보기 태스크 실패: {e}"))?
 }
 
+fn copy_samples_to_session(
+    source: &std::path::Path,
+    cache_dir: &std::path::Path,
+) -> Result<PathBuf, String> {
+    if cache_dir.exists() {
+        std::fs::remove_dir_all(cache_dir)
+            .map_err(|e| format!("이전 샘플 세션 정리 실패: {e}"))?;
+    }
+    std::fs::create_dir_all(cache_dir)
+        .map_err(|e| format!("샘플 세션 디렉터리 생성 실패: {e}"))?;
+
+    let entries = std::fs::read_dir(source)
+        .map_err(|e| format!("샘플 디렉터리 읽기 실패: {e}"))?;
+
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("샘플 파일 접근 실패: {e}"))?;
+        let path = entry.path();
+        if path.is_file() {
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "heic" | "gpx") {
+                let dest = cache_dir.join(entry.file_name());
+                std::fs::copy(&path, &dest)
+                    .map_err(|e| format!("샘플 파일 복사 실패: {e}"))?;
+            }
+        }
+    }
+
+    Ok(cache_dir.to_path_buf())
+}
+
+#[tauri::command]
+async fn prepare_samples(app: tauri::AppHandle) -> Result<String, String> {
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("캐시 디렉터리 확인 실패: {e}"))?
+        .join("samples-session");
+
+    let resource_samples = app.path().resource_dir().ok().map(|p| p.join("samples"));
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut source_dir = None;
+        if let Some(res) = resource_samples {
+            if res.is_dir() {
+                source_dir = Some(res);
+            }
+        }
+        #[cfg(debug_assertions)]
+        if source_dir.is_none() {
+            let debug_path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../samples"));
+            if debug_path.is_dir() {
+                source_dir = Some(debug_path);
+            }
+        }
+
+        let source = source_dir.ok_or_else(|| "샘플 디렉터리를 찾을 수 없습니다".to_string())?;
+        let session_path = copy_samples_to_session(&source, &cache_dir)?;
+
+        session_path
+            .to_str()
+            .map(|s| s.to_string())
+            .ok_or_else(|| "경로 변환 실패".to_string())
+    })
+    .await
+    .map_err(|e| format!("샘플 준비 태스크 실패: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -242,7 +313,45 @@ pub fn run() {
             match_gpx,
             read_photo_gps,
             preview_path,
+            prepare_samples,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_copy_samples_to_session() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source_samples = manifest_dir.join("../samples");
+        assert!(source_samples.is_dir(), "samples dir should exist in repo");
+
+        let temp_dir = std::env::temp_dir().join(format!("pom-test-samples-{}", uuid::Uuid::new_v4()));
+        let res = copy_samples_to_session(&source_samples, &temp_dir);
+        assert!(res.is_ok());
+
+        let copied_files: Vec<_> = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert!(
+            copied_files.len() >= 6,
+            "Expected at least 6 sample files, got {}",
+            copied_files.len()
+        );
+
+        // Test wiping on second run
+        let marker_file = temp_dir.join("should_be_wiped.txt");
+        std::fs::write(&marker_file, "extra").unwrap();
+        assert!(marker_file.exists());
+
+        let res2 = copy_samples_to_session(&source_samples, &temp_dir);
+        assert!(res2.is_ok());
+        assert!(!marker_file.exists(), "Previous session files should be wiped");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

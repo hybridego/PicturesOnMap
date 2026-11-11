@@ -579,9 +579,10 @@ function syncHtmlMarkers(
 
 function pinHtml(photo: Photo, selected: boolean, stackCount: number) {
   const border = selected ? "3px solid #2f9e9a" : "3px solid #fff";
+  const label = photo.format.toUpperCase();
   const thumb = photo.thumbUrl
-    ? `<img src="${photo.thumbUrl}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:999px;max-width:none;max-height:none;" />`
-    : `<div style="width:100%;height:100%;border-radius:999px;background:#d8e2e8;display:grid;place-items:center;font-size:10px;color:#6b7a88;">IMG</div>`;
+    ? `<img src="${photo.thumbUrl}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:999px;max-width:none;max-height:none;" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';" /><div style="display:none;width:100%;height:100%;border-radius:999px;background:#d8e2e8;place-items:center;font-size:10px;font-weight:600;color:#6b7a88;">${label}</div>`
+    : `<div style="width:100%;height:100%;border-radius:999px;background:#d8e2e8;display:grid;place-items:center;font-size:10px;font-weight:600;color:#6b7a88;">${label}</div>`;
   const badge =
     stackCount > 1
       ? `<span style="position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:999px;background:#2f9e9a;color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;border:2px solid #fff;">${stackCount}</span>`

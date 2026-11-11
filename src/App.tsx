@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Header } from "./components/Header";
 import { AddressSearch } from "./components/AddressSearch";
 import { MapCanvas } from "./components/MapCanvas";
@@ -22,6 +25,7 @@ import {
   pickFolder,
   pickGpx,
   pickPhotosOrFolder,
+  prepareSamples,
 } from "./lib/tauriApi";
 import type {
   AbsorbProposal,
@@ -45,6 +49,12 @@ function isTypingTarget(el: EventTarget | null) {
 
 export default function App() {
   const photosApi = usePhotos();
+  const apiRef = useRef(photosApi);
+  apiRef.current = photosApi;
+
+  const dirtyCountRef = useRef(photosApi.dirtyCount);
+  dirtyCountRef.current = photosApi.dirtyCount;
+
   const [baseMap, setBaseMap] = useState<BaseMapMode>("map");
   const [flyToRequest, setFlyToRequest] = useState<{
     gps: GpsPoint;
@@ -61,6 +71,7 @@ export default function App() {
   const [quickViewOpen, setQuickViewOpen] = useState(false);
   const [absorbOpen, setAbsorbOpen] = useState(false);
   const [absorbProposals, setAbsorbProposals] = useState<AbsorbProposal[]>([]);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
 
   const placing = photosApi.selectedIds.size > 0;
 
@@ -97,24 +108,42 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  // Tauri window drag-and-drop listener (registered once, reads latest state via ref)
   useEffect(() => {
     if (!isTauri()) return;
-    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    let unlistenFn: (() => void) | undefined;
+
     (async () => {
       try {
         const webview = getCurrentWebview();
-        unlisten = await webview.onDragDropEvent((event) => {
-          if (event.payload.type === "drop") {
+        const unlisten = await webview.onDragDropEvent((event) => {
+          if (event.payload.type === "enter") {
+            // Only OS file drags carry paths; in-page drags (filmstrip → map) must not show the import overlay.
+            setIsDraggingOver((event.payload.paths?.length ?? 0) > 0);
+          } else if (event.payload.type === "leave") {
+            setIsDraggingOver(false);
+          } else if (event.payload.type === "drop") {
+            setIsDraggingOver(false);
             const paths = event.payload.paths;
-            if (paths?.length) void photosApi.importFromPaths(paths);
+            if (paths?.length) void apiRef.current.importFromPaths(paths);
           }
         });
+        if (disposed) {
+          unlisten();
+        } else {
+          unlistenFn = unlisten;
+        }
       } catch {
         /* web preview */
       }
     })();
-    return () => unlisten?.();
-  }, [photosApi]);
+
+    return () => {
+      disposed = true;
+      unlistenFn?.();
+    };
+  }, []);
 
   // Escape / drop-outside-map cancels pointer place-drag.
   useEffect(() => {
@@ -135,15 +164,16 @@ export default function App() {
     };
   }, []);
 
-  // Keyboard: copy/paste GPS, Space quickview
+  // Keyboard: copy/paste GPS, Space quickview (registered once, reads latest state via ref)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
       const mod = e.metaKey || e.ctrlKey;
+      const api = apiRef.current;
 
       if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
-        const gps = photosApi.copyGpsFromSelection();
+        const gps = api.copyGpsFromSelection();
         setToast(
           gps
             ? `좌표 복사 ${gps.lat.toFixed(5)}, ${gps.lon.toFixed(5)}`
@@ -153,11 +183,11 @@ export default function App() {
       }
       if (mod && e.shiftKey && e.key.toLowerCase() === "v") {
         e.preventDefault();
-        const n = photosApi.pasteGpsToSelection();
+        const n = api.pasteGpsToSelection();
         setToast(
           n > 0
             ? `${n}장에 좌표 붙여넣기`
-            : photosApi.gpsClipboard
+            : api.gpsClipboard
               ? "붙여넣을 사진을 선택하세요"
               : "먼저 좌표를 복사하세요 (⌘/Ctrl+Shift+C)",
         );
@@ -165,17 +195,17 @@ export default function App() {
       }
 
       if (e.code === "Space" && !e.repeat) {
-        if (photosApi.selectedPhotos.length === 0) return;
+        if (api.selectedPhotos.length === 0) return;
         e.preventDefault();
         setQuickViewOpen(true);
         return;
       }
 
       if (e.key === "Delete" || e.key === "Backspace") {
-        const placed = photosApi.selectedPhotos.filter((p) => p.gps);
+        const placed = api.selectedPhotos.filter((p) => p.gps);
         if (placed.length === 0) return;
         e.preventDefault();
-        photosApi.clearLocationForIds(placed.map((p) => p.id));
+        api.clearLocationForIds(placed.map((p) => p.id));
         setToast(
           placed.length === 1
             ? "위치 지움 · 필요하면 GPS 저장으로 파일에도 반영"
@@ -195,7 +225,50 @@ export default function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [photosApi]);
+  }, []);
+
+  // Unsaved-changes guard on window close (registered once, reads latest state via ref)
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlistenFn: (() => void) | undefined;
+
+    (async () => {
+      try {
+        const win = getCurrentWindow();
+        const unlisten = await win.onCloseRequested(async (event) => {
+          const dirty = dirtyCountRef.current;
+          if (dirty > 0) {
+            event.preventDefault();
+            const confirmed = await ask(
+              `저장하지 않은 위치 변경 ${dirty}장이 있습니다. 저장하지 않고 닫을까요?`,
+              {
+                title: "PicturesOnMap",
+                kind: "warning",
+                okLabel: "닫기",
+                cancelLabel: "취소",
+              },
+            );
+            if (confirmed) {
+              await win.destroy();
+            }
+          }
+        });
+        if (disposed) {
+          unlisten();
+        } else {
+          unlistenFn = unlisten;
+        }
+      } catch {
+        /* not tauri window */
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      unlistenFn?.();
+    };
+  }, []);
 
   const openFiles = useCallback(async () => {
     const paths = await pickPhotosOrFolder();
@@ -265,15 +338,26 @@ export default function App() {
   }, [photosApi.selectedPhotos]);
 
   const statusHint = useMemo(() => {
-    if (photosApi.importing) return "사진을 가져오는 중…";
+    if (photosApi.importing) {
+      if (photosApi.importProgress && photosApi.importProgress.total > 0) {
+        return `사진을 가져오는 중… ${photosApi.importProgress.done}/${photosApi.importProgress.total}`;
+      }
+      return "사진을 가져오는 중…";
+    }
     if (placing) {
-      return `선택 ${photosApi.selectedIds.size}장 · 지도 클릭 배치 · 필름 드래그=바로 배치 · Delete 위치 지움`;
+      return `선택 ${photosApi.selectedIds.size}장 · 지도 클릭 배치 · 필름 드래그=바로 배치 · ⌫ 위치 지우기 · 우클릭 메뉴`;
     }
     if (photosApi.photos.length) {
-      return "필름→지도 드래그로 바로 배치 · 같은 좌표는 숫자 배지 클러스터 · ⌘⇧C/V · Space · Delete";
+      return "필름→지도 드래그로 바로 배치 · 같은 좌표는 숫자 배지 클러스터 · ⌘⇧C/V · Space · ⌫ 위치 지우기 · 우클릭 메뉴";
     }
     return null;
-  }, [photosApi.importing, photosApi.photos.length, photosApi.selectedIds.size, placing]);
+  }, [
+    photosApi.importing,
+    photosApi.importProgress,
+    photosApi.photos.length,
+    photosApi.selectedIds.size,
+    placing,
+  ]);
 
   return (
     <div className="relative h-full w-full overflow-hidden">
@@ -326,12 +410,20 @@ export default function App() {
           onOpenFolder={() => void openFolder()}
           onLoadSamples={() => {
             if (isTauri()) {
-              void photosApi.importFromPaths(["/workspace/samples"]);
+              void (async () => {
+                try {
+                  const samplesDir = await prepareSamples();
+                  await photosApi.importFromPaths([samplesDir]);
+                } catch (e) {
+                  setToast(e instanceof Error ? e.message : String(e));
+                }
+              })();
             } else {
               photosApi.loadDemoPhotos();
             }
           }}
           importing={photosApi.importing}
+          importProgress={photosApi.importProgress}
         />
       )}
 
@@ -400,9 +492,30 @@ export default function App() {
         onToggleUnplaced={photosApi.setUnplacedOnly}
         onSelect={photosApi.selectPhoto}
         onFlyTo={handleFlyTo}
-        onClearLocation={(id) => {
-          photosApi.clearLocationForIds([id]);
-          setToast("위치 지움");
+        onClearLocations={(ids) => {
+          photosApi.clearLocationForIds(ids);
+          setToast(
+            ids.length === 1
+              ? "위치 지움 · 필요하면 GPS 저장으로 파일에도 반영"
+              : `${ids.length}장 위치 지움`,
+          );
+        }}
+        onCopyGps={(id) => {
+          const gps = photosApi.copyGpsFromSelection(id);
+          setToast(
+            gps
+              ? `좌표 복사 ${gps.lat.toFixed(5)}, ${gps.lon.toFixed(5)}`
+              : "GPS가 있는 사진을 선택하세요",
+          );
+        }}
+        onRevealInFinder={async (path) => {
+          try {
+            if (isTauri()) {
+              await revealItemInDir(path);
+            }
+          } catch (e) {
+            setToast(e instanceof Error ? e.message : String(e));
+          }
         }}
         totalCount={photosApi.photos.length}
       />
@@ -439,6 +552,16 @@ export default function App() {
           progress={photosApi.saveProgress}
           onClose={() => photosApi.setSaveProgress(null)}
         />
+      )}
+
+      {isDraggingOver && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-white/75 backdrop-blur-sm transition-opacity">
+          <div className="rounded-3xl border-2 border-dashed border-[var(--pom-accent)] bg-white/95 px-8 py-6 text-center shadow-[var(--pom-shadow)]">
+            <p className="text-base font-semibold text-[var(--pom-accent-strong)]">
+              놓으면 사진을 가져옵니다
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

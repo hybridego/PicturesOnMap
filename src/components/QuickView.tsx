@@ -1,4 +1,5 @@
-import { photoSrc } from "../lib/tauriApi";
+import { useEffect, useState } from "react";
+import { isTauri, photoSrc, previewPath } from "../lib/tauriApi";
 import type { Photo } from "../lib/types";
 
 type Props = {
@@ -8,7 +9,44 @@ type Props = {
 
 /** Finder-like press-and-hold Space preview. */
 export function QuickView({ photo, open }: Props) {
+  const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    if (!open || !photo) {
+      setResolvedSrc(null);
+      setImgError(false);
+      return;
+    }
+
+    setResolvedSrc(null);
+    setImgError(false);
+
+    let active = true;
+    if (isTauri()) {
+      previewPath(photo.path)
+        .then((resolved) => {
+          if (active) {
+            setResolvedSrc(photoSrc(resolved));
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setResolvedSrc(photoSrc(photo.path));
+          }
+        });
+    } else {
+      setResolvedSrc(photo.thumbUrl ?? photoSrc(photo.path));
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [open, photo?.path]);
+
   if (!open || !photo) return null;
+
+  const displaySrc = resolvedSrc ?? photo.thumbUrl ?? photoSrc(photo.path);
 
   return (
     <div
@@ -34,17 +72,28 @@ export function QuickView({ photo, open }: Props) {
             </p>
           </div>
         </div>
-        <div className="grid max-h-[74vh] place-items-center bg-[#eef3f6] p-3">
-          <img
-            src={photoSrc(photo.path)}
-            alt={photo.name}
-            className="max-h-[70vh] max-w-full object-contain"
-            onError={(e) => {
-              if (photo.thumbUrl) {
-                (e.target as HTMLImageElement).src = photo.thumbUrl;
-              }
-            }}
-          />
+        <div className="grid min-h-[200px] max-h-[74vh] place-items-center bg-[#eef3f6] p-3">
+          {imgError ? (
+            <div className="flex flex-col items-center justify-center p-12 text-center text-sm text-[var(--pom-muted)]">
+              <span className="rounded bg-black/10 px-2 py-0.5 text-xs font-bold tracking-wider text-[var(--pom-muted)]">
+                {photo.format.toUpperCase()}
+              </span>
+              <span className="mt-2 text-xs">미리보기를 불러올 수 없습니다</span>
+            </div>
+          ) : (
+            <img
+              src={displaySrc}
+              alt={photo.name}
+              className="max-h-[70vh] max-w-full object-contain"
+              onError={() => {
+                if (resolvedSrc && photo.thumbUrl && displaySrc !== photo.thumbUrl) {
+                  setResolvedSrc(photo.thumbUrl);
+                } else {
+                  setImgError(true);
+                }
+              }}
+            />
+          )}
         </div>
       </div>
     </div>

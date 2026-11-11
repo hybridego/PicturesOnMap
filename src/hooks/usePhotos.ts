@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import type { GpsPoint, Photo, SaveProgress, WriteResult } from "../lib/types";
-import { importPhotos, writeGpsBatch } from "../lib/tauriApi";
+import { importPhotos, isTauri, writeGpsBatch } from "../lib/tauriApi";
 
 function demoThumb(seed: number): string {
   const colors = ["#2f9e9a", "#5b8def", "#c45c5c"];
@@ -34,6 +35,10 @@ export function usePhotos() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [unplacedOnly, setUnplacedOnly] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [saveProgress, setSaveProgress] = useState<SaveProgress | null>(null);
   const [gpsClipboard, setGpsClipboard] = useState<GpsPoint | null>(null);
@@ -65,7 +70,25 @@ export function usePhotos() {
   const importFromPaths = useCallback(async (paths: string[]) => {
     if (!paths.length) return;
     setImporting(true);
+    setImportProgress(null);
     setImportError(null);
+    let unlistenFn: (() => void) | undefined;
+    let finished = false;
+
+    if (isTauri()) {
+      // Await registration before invoking so early progress events aren't missed.
+      try {
+        unlistenFn = await listen<{ done: number; total: number }>(
+          "import-progress",
+          (event) => {
+            if (!finished) setImportProgress(event.payload);
+          },
+        );
+      } catch {
+        /* progress is best-effort */
+      }
+    }
+
     try {
       const loaded = await importPhotos(paths);
       setPhotos((prev) => mergePhotos(prev, loaded));
@@ -75,6 +98,9 @@ export function usePhotos() {
     } catch (e) {
       setImportError(e instanceof Error ? e.message : String(e));
     } finally {
+      finished = true;
+      unlistenFn?.();
+      setImportProgress(null);
       setImporting(false);
     }
   }, []);
@@ -178,12 +204,21 @@ export function usePhotos() {
     );
   }, []);
 
-  const copyGpsFromSelection = useCallback((): GpsPoint | null => {
-    const tagged = photos.find((p) => selectedIds.has(p.id) && p.gps);
-    if (!tagged?.gps) return null;
-    setGpsClipboard({ ...tagged.gps });
-    return tagged.gps;
-  }, [photos, selectedIds]);
+  const copyGpsFromSelection = useCallback(
+    (targetId?: string): GpsPoint | null => {
+      let tagged: Photo | undefined;
+      if (targetId) {
+        tagged = photos.find((p) => p.id === targetId && p.gps);
+      }
+      if (!tagged) {
+        tagged = photos.find((p) => selectedIds.has(p.id) && p.gps);
+      }
+      if (!tagged?.gps) return null;
+      setGpsClipboard({ ...tagged.gps });
+      return tagged.gps;
+    },
+    [photos, selectedIds],
+  );
 
   const pasteGpsToSelection = useCallback((): number => {
     if (!gpsClipboard || selectedIds.size === 0) return 0;
@@ -211,25 +246,36 @@ export function usePhotos() {
         running: true,
       });
 
-      const chunkSize = 8;
+      const chunkSize = 25;
       const allResults: WriteResult[] = [];
       for (let i = 0; i < targets.length; i += chunkSize) {
         const chunk = targets.slice(i, i + chunkSize);
-        const results = await writeGpsBatch(
-          chunk.map((p) =>
-            p.gps
-              ? {
-                  path: p.path,
-                  clear: false,
-                  lat: p.gps.lat,
-                  lon: p.gps.lon,
-                  direction: p.direction,
-                }
-              : { path: p.path, clear: true },
-          ),
-          preserveMtime,
-        );
-        allResults.push(...results);
+        try {
+          const results = await writeGpsBatch(
+            chunk.map((p) =>
+              p.gps
+                ? {
+                    path: p.path,
+                    clear: false,
+                    lat: p.gps.lat,
+                    lon: p.gps.lon,
+                    direction: p.direction,
+                  }
+                : { path: p.path, clear: true },
+            ),
+            preserveMtime,
+          );
+          allResults.push(...results);
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          for (const p of chunk) {
+            allResults.push({
+              path: p.path,
+              ok: false,
+              error: errMsg,
+            });
+          }
+        }
         setSaveProgress({
           total: targets.length,
           done: Math.min(i + chunkSize, targets.length),
@@ -265,6 +311,7 @@ export function usePhotos() {
     unplacedOnly,
     setUnplacedOnly,
     importing,
+    importProgress,
     importError,
     setImportError,
     dirtyCount,

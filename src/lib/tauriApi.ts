@@ -19,13 +19,19 @@ function fromDto(dto: PhotoDto): Photo {
     dirty: false,
     fileHadGps: !!dto.gps,
     takenAt: dto.takenAt,
-    thumbDataUrl: dto.thumbDataUrl,
+    takenOffset: dto.takenOffset ?? null,
+    thumbUrl: dto.thumbPath
+      ? isTauri()
+        ? convertFileSrc(dto.thumbPath)
+        : dto.thumbPath
+      : null,
     thumbError: dto.thumbError,
   };
 }
 
 export async function checkBackend(): Promise<{
   exiftool: boolean;
+  exiftoolVersion?: string;
   version: string;
 }> {
   return invoke("check_backend");
@@ -111,6 +117,10 @@ export async function matchGpx(
     offsetSeconds,
     maxGapSeconds,
   });
+}
+
+export async function previewPath(path: string): Promise<string> {
+  return invoke("preview_path", { path });
 }
 
 /** Asset URL for high-res preview in Tauri webview. */

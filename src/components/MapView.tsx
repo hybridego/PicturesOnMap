@@ -50,7 +50,7 @@ function toFeatureCollection(photos: Photo[], selectedIds: Set<string>) {
         properties: {
           id: p.id,
           selected: selectedIds.has(p.id),
-          thumb: p.thumbDataUrl ?? "",
+          thumb: p.thumbUrl ?? "",
           name: p.name,
         } satisfies FeatureProps,
         geometry: {
@@ -579,8 +579,8 @@ function syncHtmlMarkers(
 
 function pinHtml(photo: Photo, selected: boolean, stackCount: number) {
   const border = selected ? "3px solid #2f9e9a" : "3px solid #fff";
-  const thumb = photo.thumbDataUrl
-    ? `<img src="${photo.thumbDataUrl}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:999px;max-width:none;max-height:none;" />`
+  const thumb = photo.thumbUrl
+    ? `<img src="${photo.thumbUrl}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:999px;max-width:none;max-height:none;" />`
     : `<div style="width:100%;height:100%;border-radius:999px;background:#d8e2e8;display:grid;place-items:center;font-size:10px;color:#6b7a88;">IMG</div>`;
   const badge =
     stackCount > 1

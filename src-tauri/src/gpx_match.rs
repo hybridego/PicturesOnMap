@@ -44,7 +44,7 @@ pub struct MatchSuggestion {
 
 fn parse_exif_time(s: &str) -> Option<i64> {
     // ExifTool often: "2024:05:12 14:30:00" or with timezone suffix
-    let parts: Vec<&str> = s.trim().split_whitespace().collect();
+    let parts: Vec<&str> = s.split_whitespace().collect();
     if parts.len() < 2 {
         return None;
     }

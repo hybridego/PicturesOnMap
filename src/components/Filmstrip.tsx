@@ -137,7 +137,7 @@ export function Filmstrip({
                           ids,
                           e.clientX,
                           e.clientY,
-                          photo.thumbDataUrl ?? undefined,
+                          photo.thumbUrl ?? undefined,
                         );
                       } else {
                         updatePlaceDrag(e.clientX, e.clientY);
@@ -188,9 +188,9 @@ export function Filmstrip({
                         : `${photo.name} · 미배치`
                     }
                   >
-                    {photo.thumbDataUrl ? (
+                    {photo.thumbUrl ? (
                       <img
-                        src={photo.thumbDataUrl}
+                        src={photo.thumbUrl}
                         alt={photo.name}
                         className="pointer-events-none h-full w-full object-cover"
                         draggable={false}

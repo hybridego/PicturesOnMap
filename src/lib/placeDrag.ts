@@ -20,7 +20,7 @@ export function readPhotoDragIds(dt: DataTransfer): string[] | null {
 
 export type PlaceDragSession = {
   ids: string[];
-  thumbDataUrl?: string;
+  thumbUrl?: string;
   x: number;
   y: number;
 };
@@ -40,10 +40,10 @@ export function startPlaceDrag(
   ids: string[],
   x: number,
   y: number,
-  thumbDataUrl?: string,
+  thumbUrl?: string,
 ) {
   if (!ids.length) return;
-  session = { ids: [...ids], thumbDataUrl, x, y };
+  session = { ids: [...ids], thumbUrl, x, y };
   notify();
 }
 

@@ -22,9 +22,9 @@ export function PlaceDragGhost() {
       aria-hidden
     >
       <div className="relative h-16 w-16 overflow-hidden rounded-full border-[3px] border-white shadow-[0_12px_28px_rgba(26,35,48,0.28)] ring-2 ring-[var(--pom-accent)]">
-        {session.thumbDataUrl ? (
+        {session.thumbUrl ? (
           <img
-            src={session.thumbDataUrl}
+            src={session.thumbUrl}
             alt=""
             className="h-full w-full object-cover"
             draggable={false}

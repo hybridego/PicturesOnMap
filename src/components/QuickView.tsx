@@ -40,8 +40,8 @@ export function QuickView({ photo, open }: Props) {
             alt={photo.name}
             className="max-h-[70vh] max-w-full object-contain"
             onError={(e) => {
-              if (photo.thumbDataUrl) {
-                (e.target as HTMLImageElement).src = photo.thumbDataUrl;
+              if (photo.thumbUrl) {
+                (e.target as HTMLImageElement).src = photo.thumbUrl;
               }
             }}
           />

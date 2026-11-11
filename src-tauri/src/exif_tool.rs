@@ -1,6 +1,12 @@
+//! ExifTool wrapper — batched reads/writes (one process per chunk, not per file).
+
 use serde::{Deserialize, Serialize};
-use std::path::Path;
-use std::process::Command;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GpsPoint {
@@ -8,164 +14,589 @@ pub struct GpsPoint {
     pub lon: f64,
 }
 
-#[derive(Debug, Deserialize)]
-struct ExifToolRow {
-    #[serde(rename = "SourceFile")]
-    source_file: Option<String>,
-    #[serde(rename = "GPSLatitude")]
-    gps_latitude: Option<f64>,
-    #[serde(rename = "GPSLongitude")]
-    gps_longitude: Option<f64>,
-    #[serde(rename = "GPSImgDirection")]
-    gps_img_direction: Option<f64>,
-    #[serde(rename = "DateTimeOriginal")]
-    date_time_original: Option<String>,
-    #[serde(rename = "CreateDate")]
-    create_date: Option<String>,
-    #[serde(rename = "FileModifyDate")]
-    file_modify_date: Option<String>,
-    #[serde(rename = "Error")]
-    error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default)]
 pub struct ExifMeta {
     pub gps: Option<GpsPoint>,
+    /// Local wall-clock capture time "YYYY:MM:DD HH:MM:SS" (DateTimeOriginal → CreateDate → FileModifyDate).
     pub taken_at: Option<String>,
+    /// Explicit UTC offset for `taken_at` when the file records one (e.g. "+09:00").
+    pub taken_offset: Option<String>,
     pub direction: Option<f64>,
+    /// EXIF Orientation 1–8 (used to rotate thumbnails).
+    pub orientation: Option<u32>,
+}
+
+/// GUI apps launched from Finder don't inherit the shell PATH, so probe common install dirs too.
+pub fn exiftool_bin() -> Option<&'static Path> {
+    static BIN: OnceLock<Option<PathBuf>> = OnceLock::new();
+    BIN.get_or_init(|| {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(custom) = std::env::var("EXIFTOOL_PATH") {
+            candidates.push(PathBuf::from(custom));
+        }
+        candidates.push(PathBuf::from("exiftool"));
+        #[cfg(windows)]
+        {
+            candidates.push(PathBuf::from("exiftool.exe"));
+            candidates.push(PathBuf::from(r"C:\Windows\exiftool.exe"));
+        }
+        #[cfg(not(windows))]
+        for p in [
+            "/opt/homebrew/bin/exiftool",
+            "/usr/local/bin/exiftool",
+            "/opt/local/bin/exiftool",
+            "/usr/bin/exiftool",
+        ] {
+            candidates.push(PathBuf::from(p));
+        }
+        candidates.into_iter().find(|bin| {
+            base_command(bin)
+                .arg("-ver")
+                .stdin(Stdio::null())
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        })
+    })
+    .as_deref()
+}
+
+fn base_command(bin: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
 }
 
 pub fn exiftool_available() -> bool {
-    Command::new("exiftool")
-        .arg("-ver")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    exiftool_bin().is_some()
 }
 
-pub fn read_meta(path: &Path) -> Result<ExifMeta, String> {
-    let output = Command::new("exiftool")
-        .args([
-            "-n",
-            "-json",
-            "-GPSLatitude",
-            "-GPSLongitude",
-            "-GPSImgDirection",
-            "-DateTimeOriginal",
-            "-CreateDate",
-            "-FileModifyDate",
-        ])
-        .arg(path)
-        .output()
+pub fn exiftool_version() -> Option<String> {
+    let bin = exiftool_bin()?;
+    let out = base_command(bin).arg("-ver").output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Run exiftool with an argfile fed through stdin (`-@ -`): no command-line length limits, UTF-8 paths.
+fn run_with_argfile(args: &[String]) -> Result<(String, String), String> {
+    let bin = exiftool_bin().ok_or_else(|| {
+        "exiftool을 찾을 수 없습니다 (brew install exiftool)".to_string()
+    })?;
+    let mut child = base_command(bin)
+        .args(["-charset", "filename=utf8", "-@", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("exiftool 실행 실패: {e}"))?;
-
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("exiftool 읽기 실패: {err}"));
+    {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "exiftool stdin 열기 실패".to_string())?;
+        let mut buf = String::new();
+        for a in args {
+            // Argfile is line-based; paths with newlines are not supported.
+            // ExifTool ignores lines starting with '#' as comments, but strips leading whitespace.
+            // Prefixing with a space ensures args starting with '#' are not treated as comments.
+            if a.starts_with('#') {
+                buf.push(' ');
+            }
+            buf.push_str(a);
+            buf.push('\n');
+        }
+        stdin
+            .write_all(buf.as_bytes())
+            .map_err(|e| format!("exiftool 인자 전달 실패: {e}"))?;
     }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("exiftool 대기 실패: {e}"))?;
+    Ok((
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    ))
+}
 
-    let rows: Vec<ExifToolRow> = serde_json::from_slice(&output.stdout)
-        .map_err(|e| format!("exiftool JSON 파싱 실패: {e}"))?;
-    let row = rows
-        .into_iter()
-        .next()
-        .ok_or_else(|| "exiftool 결과 없음".to_string())?;
+fn norm_key(p: &str) -> String {
+    p.replace('\\', "/")
+}
 
-    if let Some(err) = row.error {
-        return Err(err);
+fn as_f64(v: Option<&Value>) -> Option<f64> {
+    match v? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
     }
+}
 
-    let gps = match (row.gps_latitude, row.gps_longitude) {
-        (Some(lat), Some(lon)) if lat.abs() <= 90.0 && lon.abs() <= 180.0 => {
+fn as_text(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// Valid "YYYY:MM:DD HH:MM:SS…" and not the all-zero placeholder some cameras write.
+fn usable_datetime(s: &str) -> bool {
+    s.len() >= 19 && !s.starts_with("0000") && s.as_bytes()[4] == b':'
+}
+
+/// Split "2024:05:12 14:30:00+09:00" into ("2024:05:12 14:30:00", Some("+09:00")).
+fn split_offset(s: &str) -> (String, Option<String>) {
+    let base: String = s.chars().take(19).collect();
+    let rest = s.get(19..).unwrap_or("");
+    // Skip sub-seconds like ".123"
+    let rest = rest.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let off = if rest == "Z" {
+        Some("+00:00".to_string())
+    } else if rest.len() >= 6 && (rest.starts_with('+') || rest.starts_with('-')) {
+        Some(rest[..6].to_string())
+    } else {
+        None
+    };
+    (base, off)
+}
+
+fn meta_from_row(row: &serde_json::Map<String, Value>) -> ExifMeta {
+    let mut lat = as_f64(row.get("GPSLatitude"));
+    let mut lon = as_f64(row.get("GPSLongitude"));
+    // EXIF stores unsigned values + Ref; Composite/XMP may already be signed.
+    if let (Some(v), Some(r)) = (lat, as_text(row.get("GPSLatitudeRef"))) {
+        if r.starts_with('S') && v > 0.0 {
+            lat = Some(-v);
+        }
+    }
+    if let (Some(v), Some(r)) = (lon, as_text(row.get("GPSLongitudeRef"))) {
+        if r.starts_with('W') && v > 0.0 {
+            lon = Some(-v);
+        }
+    }
+    let gps = match (lat, lon) {
+        (Some(lat), Some(lon))
+            if lat.abs() <= 90.0 && lon.abs() <= 180.0 && !(lat == 0.0 && lon == 0.0) =>
+        {
             Some(GpsPoint { lat, lon })
         }
         _ => None,
     };
 
-    let direction = row.gps_img_direction.filter(|d| (0.0..360.0).contains(d));
+    let direction = as_f64(row.get("GPSImgDirection")).filter(|d| (0.0..=360.0).contains(d));
+    let direction = direction.map(|d| if d >= 360.0 { 0.0 } else { d });
 
-    let taken_at = row
-        .date_time_original
-        .or(row.create_date)
-        .or(row.file_modify_date);
-
-    let _ = row.source_file;
-    Ok(ExifMeta {
-        gps,
-        taken_at,
-        direction,
-    })
-}
-
-fn run_exiftool(args: &[String], path: &Path) -> Result<(), String> {
-    let output = Command::new("exiftool")
-        .args(args)
-        .arg(path)
-        .output()
-        .map_err(|e| format!("exiftool 실행 실패: {e}"))?;
-
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("EXIF 쓰기 실패: {err}"));
-    }
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.to_lowercase().contains("error") {
-        return Err(format!("EXIF 쓰기 경고/오류: {stderr}"));
-    }
-
-    Ok(())
-}
-
-/// Write GPS (+ optional compass direction). `preserve_mtime` maps to ExifTool `-P`.
-pub fn write_gps(
-    path: &Path,
-    lat: f64,
-    lon: f64,
-    direction: Option<f64>,
-    preserve_mtime: bool,
-) -> Result<(), String> {
-    if !(lat.abs() <= 90.0 && lon.abs() <= 180.0) {
-        return Err("위도/경도 범위가 올바르지 않습니다".into());
-    }
-    if let Some(d) = direction {
-        if !(0.0..360.0).contains(&d) {
-            return Err("촬영 방향은 0–360° 범위여야 합니다".into());
+    let mut taken_at = None;
+    let mut taken_offset = None;
+    for key in ["DateTimeOriginal", "CreateDate", "FileModifyDate"] {
+        if let Some(s) = as_text(row.get(key)) {
+            if usable_datetime(&s) {
+                let (base, off) = split_offset(&s);
+                taken_at = Some(base);
+                taken_offset = off;
+                if key == "DateTimeOriginal" && taken_offset.is_none() {
+                    taken_offset = as_text(row.get("OffsetTimeOriginal"))
+                        .filter(|o| o.len() >= 6 && (o.starts_with('+') || o.starts_with('-')))
+                        .map(|o| o[..6].to_string());
+                }
+                break;
+            }
         }
     }
 
-    let lat_ref = if lat >= 0.0 { "N" } else { "S" };
-    let lon_ref = if lon >= 0.0 { "E" } else { "W" };
-    let lat_abs = lat.abs().to_string();
-    let lon_abs = lon.abs().to_string();
+    let orientation = as_f64(row.get("Orientation"))
+        .map(|o| o as u32)
+        .filter(|o| (1..=8).contains(o));
 
-    let mut args: Vec<String> = Vec::new();
-    if preserve_mtime {
-        args.push("-P".into());
+    ExifMeta {
+        gps,
+        taken_at,
+        taken_offset,
+        direction,
+        orientation,
     }
-    args.push("-overwrite_original".into());
-    args.push(format!("-GPSLatitude={lat_abs}"));
-    args.push(format!("-GPSLatitudeRef={lat_ref}"));
-    args.push(format!("-GPSLongitude={lon_abs}"));
-    args.push(format!("-GPSLongitudeRef={lon_ref}"));
-    args.push("-GPSAltitude=".into());
-    args.push("-GPSAltitudeRef=".into());
-    if let Some(d) = direction {
-        args.push(format!("-GPSImgDirection={d}"));
-        args.push("-GPSImgDirectionRef=T".into());
-    }
-
-    run_exiftool(&args, path)
 }
 
-/// Remove GPS tags from the file (location unset).
-pub fn clear_gps(path: &Path, preserve_mtime: bool) -> Result<(), String> {
-    let mut args: Vec<String> = Vec::new();
-    if preserve_mtime {
-        args.push("-P".into());
+/// Read metadata for many files with a single exiftool process.
+/// Returns a map keyed by the (slash-normalized) input path.
+pub fn read_meta_batch(paths: &[PathBuf]) -> Result<HashMap<String, ExifMeta>, String> {
+    let mut out = HashMap::new();
+    if paths.is_empty() {
+        return Ok(out);
     }
-    args.push("-overwrite_original".into());
-    args.push("-GPS:all=".into());
-    run_exiftool(&args, path)
+    let mut args: Vec<String> = [
+        "-json",
+        "-n",
+        "-api",
+        "largefilesupport=1",
+        "-GPSLatitude",
+        "-GPSLatitudeRef",
+        "-GPSLongitude",
+        "-GPSLongitudeRef",
+        "-GPSImgDirection",
+        "-DateTimeOriginal",
+        "-OffsetTimeOriginal",
+        "-CreateDate",
+        "-FileModifyDate",
+        "-Orientation",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    for p in paths {
+        args.push(p.to_string_lossy().to_string());
+    }
+    let (stdout, stderr) = run_with_argfile(&args)?;
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        if stderr.trim().is_empty() {
+            return Ok(out);
+        }
+        return Err(format!("exiftool 읽기 실패: {}", stderr.trim()));
+    }
+    let rows: Vec<serde_json::Map<String, Value>> = serde_json::from_str(trimmed)
+        .map_err(|e| format!("exiftool JSON 파싱 실패: {e}"))?;
+    for row in rows {
+        let Some(src) = as_text(row.get("SourceFile")) else {
+            continue;
+        };
+        out.insert(norm_key(&src), meta_from_row(&row));
+    }
+    Ok(out)
+}
+
+pub fn meta_key(path: &Path) -> String {
+    norm_key(&path.to_string_lossy())
+}
+
+#[derive(Debug, Clone)]
+pub enum WriteOp {
+    Set {
+        lat: f64,
+        lon: f64,
+        direction: Option<f64>,
+    },
+    Clear,
+}
+
+fn validate(op: &WriteOp) -> Result<(), String> {
+    if let WriteOp::Set { lat, lon, direction } = op {
+        if !(lat.is_finite() && lon.is_finite() && lat.abs() <= 90.0 && lon.abs() <= 180.0) {
+            return Err("위도/경도 범위가 올바르지 않습니다".into());
+        }
+        if let Some(d) = direction {
+            if !(d.is_finite() && (0.0..360.0).contains(d)) {
+                return Err("촬영 방향은 0–360° 범위여야 합니다".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn op_args(op: &WriteOp) -> Vec<String> {
+    match op {
+        WriteOp::Set { lat, lon, direction } => {
+            let mut a = vec![
+                format!("-GPSLatitude={:.7}", lat.abs()),
+                format!("-GPSLatitudeRef={}", if *lat >= 0.0 { "N" } else { "S" }),
+                format!("-GPSLongitude={:.7}", lon.abs()),
+                format!("-GPSLongitudeRef={}", if *lon >= 0.0 { "E" } else { "W" }),
+                // Old altitude no longer matches a moved pin.
+                "-GPSAltitude=".into(),
+                "-GPSAltitudeRef=".into(),
+            ];
+            match direction {
+                Some(d) => {
+                    a.push(format!("-GPSImgDirection={:.2}", d));
+                    a.push("-GPSImgDirectionRef=T".into());
+                }
+                None => {
+                    a.push("-GPSImgDirection=".into());
+                    a.push("-GPSImgDirectionRef=".into());
+                }
+            }
+            a
+        }
+        WriteOp::Clear => vec!["-GPS:all=".into(), "-XMP-exif:GPS*=".into()],
+    }
+}
+
+/// Write many files in one exiftool process using `-execute` blocks.
+/// Each block echoes a marker to stdout/stderr so results can be attributed per file.
+pub fn write_batch(jobs: &[(PathBuf, WriteOp)], preserve_mtime: bool) -> Vec<Result<(), String>> {
+    let mut results: Vec<Option<Result<(), String>>> = vec![None; jobs.len()];
+    let mut args: Vec<String> = Vec::new();
+    let mut runnable: Vec<usize> = Vec::new();
+
+    for (i, (path, op)) in jobs.iter().enumerate() {
+        if let Err(e) = validate(op) {
+            results[i] = Some(Err(e));
+            continue;
+        }
+        if !path.is_file() {
+            results[i] = Some(Err("파일을 찾을 수 없습니다".into()));
+            continue;
+        }
+        runnable.push(i);
+        args.push("-overwrite_original".into());
+        if preserve_mtime {
+            args.push("-P".into());
+        }
+        args.extend(op_args(op));
+        args.push("-echo3".into());
+        args.push(format!("##POM-END-{i}##"));
+        args.push("-echo4".into());
+        args.push(format!("##POM-END-{i}##"));
+        args.push(path.to_string_lossy().to_string());
+        args.push("-execute".into());
+    }
+
+    if !runnable.is_empty() {
+        match run_with_argfile(&args) {
+            Ok((stdout, stderr)) => {
+                let out_chunks = split_by_markers(&stdout);
+                let err_chunks = split_by_markers(&stderr);
+                for i in runnable {
+                    let out = out_chunks.get(&i);
+                    let err = err_chunks.get(&i).map(|s| s.as_str()).unwrap_or("");
+                    let error_lines: Vec<&str> = err
+                        .lines()
+                        .filter(|l| l.trim_start().starts_with("Error"))
+                        .collect();
+                    let res = match out {
+                        None => Err("exiftool 결과가 없습니다".to_string()),
+                        Some(_) if !error_lines.is_empty() => Err(error_lines.join("\n")),
+                        Some(o)
+                            if o.contains("1 image files updated")
+                                || o.contains("1 image files unchanged") =>
+                        {
+                            Ok(())
+                        }
+                        Some(o) => Err(format!(
+                            "EXIF 쓰기 실패: {}",
+                            if err.trim().is_empty() { o.trim() } else { err.trim() }
+                        )),
+                    };
+                    results[i] = Some(res);
+                }
+            }
+            Err(e) => {
+                for i in runnable {
+                    results[i] = Some(Err(e.clone()));
+                }
+            }
+        }
+    }
+
+    results
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|| Err("처리되지 않음".into())))
+        .collect()
+}
+
+fn split_by_markers(text: &str) -> HashMap<usize, String> {
+    let mut map = HashMap::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("##POM-END-") {
+            if let Some(num) = rest.strip_suffix("##") {
+                if let Ok(i) = num.parse::<usize>() {
+                    map.insert(i, std::mem::take(&mut cur));
+                    continue;
+                }
+            }
+        }
+        cur.push_str(line);
+        cur.push('\n');
+    }
+    map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_split_offset() {
+        // sub-seconds
+        let (base, off) = split_offset("2024:05:12 14:30:00.123+09:00");
+        assert_eq!(base, "2024:05:12 14:30:00");
+        assert_eq!(off, Some("+09:00".to_string()));
+
+        // Z
+        let (base, off) = split_offset("2024:05:12 14:30:00Z");
+        assert_eq!(base, "2024:05:12 14:30:00");
+        assert_eq!(off, Some("+00:00".to_string()));
+
+        // +09:00
+        let (base, off) = split_offset("2024:05:12 14:30:00+09:00");
+        assert_eq!(base, "2024:05:12 14:30:00");
+        assert_eq!(off, Some("+09:00".to_string()));
+
+        // none
+        let (base, off) = split_offset("2024:05:12 14:30:00");
+        assert_eq!(base, "2024:05:12 14:30:00");
+        assert_eq!(off, None);
+    }
+
+    #[test]
+    fn test_usable_datetime() {
+        assert!(usable_datetime("2024:05:12 14:30:00"));
+        assert!(!usable_datetime("0000:00:00 00:00:00"));
+        assert!(!usable_datetime("short"));
+        assert!(!usable_datetime("2024-05-12 14:30:00"));
+    }
+
+    #[test]
+    fn test_split_by_markers() {
+        let text =
+            "output 0 line 1\noutput 0 line 2\n##POM-END-0##\noutput 1 line 1\n##POM-END-1##\n";
+        let chunks = split_by_markers(text);
+        assert_eq!(chunks.get(&0).unwrap(), "output 0 line 1\noutput 0 line 2\n");
+        assert_eq!(chunks.get(&1).unwrap(), "output 1 line 1\n");
+        assert_eq!(chunks.get(&2), None);
+    }
+
+    #[test]
+    fn test_meta_from_row() {
+        // S/W refs negate
+        let row_sw = json!({
+            "GPSLatitude": 37.5665,
+            "GPSLatitudeRef": "S",
+            "GPSLongitude": 126.978,
+            "GPSLongitudeRef": "W"
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let meta_sw = meta_from_row(&row_sw);
+        let gps_sw = meta_sw.gps.expect("gps should exist");
+        assert!((gps_sw.lat - (-37.5665)).abs() < 1e-6);
+        assert!((gps_sw.lon - (-126.978)).abs() < 1e-6);
+
+        // 0,0 rejected
+        let row_zero = json!({
+            "GPSLatitude": 0.0,
+            "GPSLongitude": 0.0
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let meta_zero = meta_from_row(&row_zero);
+        assert!(meta_zero.gps.is_none());
+
+        // direction 360 -> 0
+        let row_dir360 = json!({
+            "GPSImgDirection": 360.0
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let meta_dir360 = meta_from_row(&row_dir360);
+        assert_eq!(meta_dir360.direction, Some(0.0));
+
+        let row_dir90 = json!({
+            "GPSImgDirection": 90.0
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let meta_dir90 = meta_from_row(&row_dir90);
+        assert_eq!(meta_dir90.direction, Some(90.0));
+
+        // DateTimeOriginal + OffsetTimeOriginal
+        let row_dt = json!({
+            "DateTimeOriginal": "2024:05:12 14:30:00",
+            "OffsetTimeOriginal": "+09:00"
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let meta_dt = meta_from_row(&row_dt);
+        assert_eq!(meta_dt.taken_at, Some("2024:05:12 14:30:00".to_string()));
+        assert_eq!(meta_dt.taken_offset, Some("+09:00".to_string()));
+    }
+
+    #[test]
+    fn test_integration_write_and_read() {
+        if exiftool_bin().is_none() {
+            eprintln!("exiftool is not installed, skipping integration test");
+            return;
+        }
+
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let src = manifest_dir.join("../samples/bridge.jpg");
+        assert!(src.exists(), "samples/bridge.jpg must exist");
+
+        let temp_dir = std::env::temp_dir().join(format!("pom_test_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let test_file = temp_dir.join("bridge.jpg");
+        std::fs::copy(&src, &test_file).unwrap();
+
+        let orig_mtime = std::fs::metadata(&test_file).unwrap().modified().unwrap();
+
+        let orig_secs = orig_mtime
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+
+        // Small pause to guarantee mtime would differ if not preserved
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+
+        // write_batch Set { lat: 37.5665, lon: -126.978, direction: Some(90.0) } with preserve_mtime=true
+        let set_op = WriteOp::Set {
+            lat: 37.5665,
+            lon: -126.978,
+            direction: Some(90.0),
+        };
+        let write_results = write_batch(&[(test_file.clone(), set_op)], true);
+        assert_eq!(write_results.len(), 1);
+        assert!(
+            write_results[0].is_ok(),
+            "write_batch Set failed: {:?}",
+            write_results[0]
+        );
+
+        let new_mtime = std::fs::metadata(&test_file).unwrap().modified().unwrap();
+        let new_secs = new_mtime
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_eq!(
+            orig_secs, new_secs,
+            "mtime (seconds) must remain unchanged with preserve_mtime=true"
+        );
+
+        let meta_map = read_meta_batch(std::slice::from_ref(&test_file)).unwrap();
+        let key = meta_key(&test_file);
+        let meta = meta_map.get(&key).expect("meta must exist for test file");
+        let gps = meta.gps.as_ref().expect("gps must be present after Set");
+        assert!((gps.lat - 37.5665).abs() < 1e-6, "lat mismatch: {}", gps.lat);
+        assert!((gps.lon - (-126.978)).abs() < 1e-6, "lon mismatch: {}", gps.lon);
+        assert_eq!(meta.direction, Some(90.0));
+
+        // Clear and assert gps None
+        let clear_results = write_batch(&[(test_file.clone(), WriteOp::Clear)], true);
+        assert_eq!(clear_results.len(), 1);
+        assert!(
+            clear_results[0].is_ok(),
+            "write_batch Clear failed: {:?}",
+            clear_results[0]
+        );
+
+        let meta_map_after = read_meta_batch(std::slice::from_ref(&test_file)).unwrap();
+        let meta_after = meta_map_after
+            .get(&key)
+            .expect("meta must exist for test file");
+        assert!(meta_after.gps.is_none(), "gps must be None after Clear");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

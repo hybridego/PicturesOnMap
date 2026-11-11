@@ -16,7 +16,8 @@ export type Photo = {
   /** Had GPS tags on disk at import — clearing must persist via ExifTool */
   fileHadGps: boolean;
   takenAt: string | null;
-  thumbDataUrl: string | null;
+  takenOffset: string | null;
+  thumbUrl: string | null;
   thumbError: string | null;
 };
 
@@ -27,8 +28,10 @@ export type PhotoDto = {
   format: string;
   gps: GpsPoint | null;
   takenAt: string | null;
+  takenOffset?: string | null;
+  orientation?: number | null;
   direction?: number | null;
-  thumbDataUrl: string | null;
+  thumbPath: string | null;
   thumbError: string | null;
 };
 

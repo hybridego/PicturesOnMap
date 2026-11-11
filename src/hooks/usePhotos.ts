@@ -90,7 +90,8 @@ export function usePhotos() {
       dirty: false,
       fileHadGps: false,
       takenAt: null,
-      thumbDataUrl: demoThumb(n),
+      takenOffset: null,
+      thumbUrl: demoThumb(n),
       thumbError: null,
     }));
     setPhotos((prev) => mergePhotos(prev, demo));

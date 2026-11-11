@@ -25,6 +25,7 @@ type Props = {
   flyToRequest: { gps: GpsPoint; nonce: number } | null;
   placing: boolean;
   showBreadcrumb: boolean;
+  gpxLine?: GpsPoint[] | null;
   onMapClick: (gps: GpsPoint) => void;
   onClusterClick: (ids: string[]) => void;
   onPinClick: (id: string, additive: boolean) => void;
@@ -74,6 +75,7 @@ export function MapView({
   flyToRequest,
   placing,
   showBreadcrumb,
+  gpxLine,
   onMapClick,
   onClusterClick,
   onPinClick,
@@ -95,6 +97,7 @@ export function MapView({
   const placingRef = useRef(placing);
   const styleReadyRef = useRef(false);
   const fatalFiredRef = useRef(false);
+  const fittedGpxRef = useRef<GpsPoint[] | null>(null);
   const dragOriginRef = useRef<globalThis.Map<string, GpsPoint>>(new globalThis.Map());
 
   useEffect(() => {
@@ -297,7 +300,7 @@ export function MapView({
         (ids) => onClusterClickRef.current(ids),
         (id, deg) => onDirectionChangeRef.current(id, deg),
       );
-      syncOverlays(map, photos, showBreadcrumb);
+      syncOverlays(map, photos, showBreadcrumb, gpxLine);
     };
     const refresh = () => {
       syncHtmlMarkers(
@@ -319,7 +322,24 @@ export function MapView({
       map.off("moveend", refresh);
       map.off("zoomend", refresh);
     };
-  }, [photos, selectedIds, showBreadcrumb]);
+  }, [photos, selectedIds, showBreadcrumb, gpxLine]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !gpxLine || gpxLine.length === 0 || fatalFiredRef.current) {
+      fittedGpxRef.current = null;
+      return;
+    }
+    if (fittedGpxRef.current === gpxLine) return;
+    fittedGpxRef.current = gpxLine;
+    const bounds = new maplibregl.LngLatBounds();
+    for (const pt of gpxLine) {
+      bounds.extend([pt.lon, pt.lat]);
+    }
+    if (!bounds.isEmpty()) {
+      map.fitBounds(bounds, { padding: 60 });
+    }
+  }, [gpxLine]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -453,9 +473,30 @@ function ensureOverlayLayers(map: MlMap) {
       },
     });
   }
+  if (!map.getSource("gpx-track")) {
+    map.addSource("gpx-track", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    map.addLayer({
+      id: "gpx-track-line",
+      type: "line",
+      source: "gpx-track",
+      paint: {
+        "line-color": "#2f9e9a",
+        "line-width": 2.5,
+        "line-opacity": 0.7,
+      },
+    });
+  }
 }
 
-function syncOverlays(map: MlMap, photos: Photo[], showBreadcrumb: boolean) {
+function syncOverlays(
+  map: MlMap,
+  photos: Photo[],
+  showBreadcrumb: boolean,
+  gpxLine?: GpsPoint[] | null,
+) {
   ensureOverlayLayers(map);
   const trail = breadcrumbCoords(photos);
   const breadcrumb = map.getSource("breadcrumb") as GeoJSONSource | undefined;
@@ -470,6 +511,24 @@ function syncOverlays(map: MlMap, photos: Photo[], showBreadcrumb: boolean) {
               geometry: {
                 type: "LineString",
                 coordinates: trail.map((c) => [c.lon, c.lat]),
+              },
+            },
+          ]
+        : [],
+  } as never);
+
+  const gpxSource = map.getSource("gpx-track") as GeoJSONSource | undefined;
+  gpxSource?.setData({
+    type: "FeatureCollection",
+    features:
+      gpxLine && gpxLine.length >= 2
+        ? [
+            {
+              type: "Feature",
+              properties: {},
+              geometry: {
+                type: "LineString",
+                coordinates: gpxLine.map((c) => [c.lon, c.lat]),
               },
             },
           ]

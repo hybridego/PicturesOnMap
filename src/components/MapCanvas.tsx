@@ -12,6 +12,7 @@ type Props = {
   flyToRequest: { gps: GpsPoint; nonce: number } | null;
   placing: boolean;
   showBreadcrumb: boolean;
+  gpxLine?: GpsPoint[] | null;
   onMapClick: (gps: GpsPoint) => void;
   onClusterClick: (ids: string[]) => void;
   onPinClick: (id: string, additive: boolean) => void;
@@ -60,6 +61,7 @@ export function MapCanvas(props: Props) {
           flyToRequest={props.flyToRequest}
           placing={props.placing}
           showBreadcrumb={props.showBreadcrumb}
+          gpxLine={props.gpxLine ?? null}
           onMapClick={props.onMapClick}
           onClusterClick={props.onClusterClick}
           onPinClick={props.onPinClick}

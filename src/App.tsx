@@ -67,11 +67,18 @@ export default function App() {
     null,
   );
   const [gpxMatching, setGpxMatching] = useState(false);
+  const gpxMatchSeqRef = useRef(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [quickViewOpen, setQuickViewOpen] = useState(false);
   const [absorbOpen, setAbsorbOpen] = useState(false);
+  const [absorbClockShift, setAbsorbClockShift] = useState(0);
   const [absorbProposals, setAbsorbProposals] = useState<AbsorbProposal[]>([]);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+
+  const gpxLine = useMemo<GpsPoint[] | null>(() => {
+    if (!gpxTrack || gpxTrack.points.length === 0) return null;
+    return gpxTrack.points.map((p) => ({ lat: p.lat, lon: p.lon }));
+  }, [gpxTrack]);
 
   const placing = photosApi.selectedIds.size > 0;
 
@@ -294,9 +301,11 @@ export default function App() {
   }, []);
 
   const openAbsorb = useCallback(() => {
+    setAbsorbClockShift(0);
     const proposals = proposeTimeAbsorb(
       photosApi.photos,
       settings.absorbWindowMinutes,
+      0,
     );
     setAbsorbProposals(proposals);
     setAbsorbOpen(true);
@@ -368,6 +377,7 @@ export default function App() {
         flyToRequest={flyToRequest}
         placing={placing}
         showBreadcrumb={settings.showBreadcrumb}
+        gpxLine={gpxLine}
         onMapClick={handleMapClick}
         onClusterClick={(ids) => photosApi.selectMany(ids)}
         onPinClick={(id, additive) =>
@@ -431,21 +441,33 @@ export default function App() {
         <GpxPanel
           track={gpxTrack}
           photos={photosApi.photos}
+          selectedIds={photosApi.selectedIds}
           suggestions={gpxSuggestions}
           matching={gpxMatching}
-          onMatch={(offsetSeconds) => {
+          onMatch={(photosToMatch, options) => {
+            if (photosToMatch.length === 0) {
+              setGpxSuggestions([]);
+              return;
+            }
             setGpxMatching(true);
+            // Live matching fires repeatedly; ignore out-of-order responses.
+            const seq = ++gpxMatchSeqRef.current;
             void matchGpx(
               gpxTrack,
-              photosApi.photos.map((p) => ({
+              photosToMatch.map((p) => ({
                 photoId: p.id,
                 takenAt: p.takenAt,
+                takenOffset: p.takenOffset,
               })),
-              offsetSeconds,
+              options,
             )
-              .then(setGpxSuggestions)
+              .then((res) => {
+                if (seq === gpxMatchSeqRef.current) setGpxSuggestions(res);
+              })
               .catch((e) => setToast(String(e)))
-              .finally(() => setGpxMatching(false));
+              .finally(() => {
+                if (seq === gpxMatchSeqRef.current) setGpxMatching(false);
+              });
           }}
           onApply={() => {
             if (!gpxSuggestions) return;
@@ -469,7 +491,20 @@ export default function App() {
           windowMinutes={settings.absorbWindowMinutes}
           onWindowMinutes={(m) => {
             patchSettings({ absorbWindowMinutes: m });
-            setAbsorbProposals(proposeTimeAbsorb(photosApi.photos, m));
+            setAbsorbProposals(
+              proposeTimeAbsorb(photosApi.photos, m, absorbClockShift),
+            );
+          }}
+          clockShiftSeconds={absorbClockShift}
+          onClockShiftChange={(shift) => {
+            setAbsorbClockShift(shift);
+            setAbsorbProposals(
+              proposeTimeAbsorb(
+                photosApi.photos,
+                settings.absorbWindowMinutes,
+                shift,
+              ),
+            );
           }}
           onCancel={() => setAbsorbOpen(false)}
           onConfirm={() => {

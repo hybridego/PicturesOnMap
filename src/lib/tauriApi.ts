@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   GpxTrack,
+  MatchOptions,
   MatchSuggestion,
   Photo,
   PhotoDto,
@@ -107,15 +108,17 @@ export async function loadGpxTrack(path: string): Promise<GpxTrack> {
 
 export async function matchGpx(
   track: GpxTrack,
-  photos: Array<{ photoId: string; takenAt: string | null }>,
-  offsetSeconds: number,
-  maxGapSeconds = 120,
+  photos: Array<{
+    photoId: string;
+    takenAt: string | null;
+    takenOffset?: string | null;
+  }>,
+  options: MatchOptions,
 ): Promise<MatchSuggestion[]> {
   return invoke("match_gpx", {
     track,
     photos,
-    offsetSeconds,
-    maxGapSeconds,
+    options,
   });
 }
 

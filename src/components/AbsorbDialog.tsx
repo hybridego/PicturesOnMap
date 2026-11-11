@@ -1,9 +1,12 @@
+import { useState } from "react";
 import type { AbsorbProposal } from "../lib/types";
 
 type Props = {
   proposals: AbsorbProposal[];
   windowMinutes: number;
   onWindowMinutes: (m: number) => void;
+  clockShiftSeconds?: number;
+  onClockShiftChange?: (shiftSeconds: number) => void;
   onConfirm: () => void;
   onCancel: () => void;
 };
@@ -12,12 +15,24 @@ export function AbsorbDialog({
   proposals,
   windowMinutes,
   onWindowMinutes,
+  clockShiftSeconds = 0,
+  onClockShiftChange,
   onConfirm,
   onCancel,
 }: Props) {
+  const [shiftSign, setShiftSign] = useState<"+" | "-">(
+    clockShiftSeconds < 0 ? "-" : "+",
+  );
+  const [shiftMin, setShiftMin] = useState<number>(
+    Math.floor(Math.abs(clockShiftSeconds) / 60),
+  );
+  const [shiftSec, setShiftSec] = useState<number>(
+    Math.abs(clockShiftSeconds) % 60,
+  );
+
   return (
     <div className="absolute inset-0 z-40 grid place-items-center bg-[rgba(26,35,48,0.28)] p-4 backdrop-blur-[1px]">
-      <div className="pom-fade-up flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-[var(--pom-line)] bg-white shadow-[var(--pom-shadow)]">
+      <div className="pom-fade-up flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-[var(--pom-line)] bg-white shadow-[var(--pom-shadow)]">
         <div className="border-b border-[var(--pom-line)] px-5 py-4">
           <h2 className="text-lg font-semibold text-[var(--pom-ink)]">
             스마트폰 위치 흡수
@@ -26,20 +41,80 @@ export function AbsorbDialog({
             GPS 있는 사진(폰)의 시각으로, GPS 없는 사진에 좌표를 제안합니다.
             확인 후에만 세션에 적용됩니다.
           </p>
-          <label className="mt-3 flex items-center gap-2 text-sm text-[var(--pom-ink)]">
-            시간 창
-            <input
-              type="number"
-              min={1}
-              max={120}
-              value={windowMinutes}
-              onChange={(e) =>
-                onWindowMinutes(Math.max(1, Number(e.target.value) || 5))
-              }
-              className="w-16 rounded-lg border border-[var(--pom-line)] px-2 py-1"
-            />
-            분
-          </label>
+
+          <div className="mt-3 flex flex-wrap items-center gap-4 text-sm text-[var(--pom-ink)]">
+            <label className="flex items-center gap-1.5">
+              <span className="text-xs text-[var(--pom-muted)]">시간 창</span>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                value={windowMinutes}
+                onChange={(e) =>
+                  onWindowMinutes(Math.max(1, Number(e.target.value) || 5))
+                }
+                className="w-14 rounded-xl border border-[var(--pom-line)] px-2 py-1 text-center"
+              />
+              <span className="text-xs text-[var(--pom-muted)]">분</span>
+            </label>
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-[var(--pom-muted)]">
+                카메라 시계 보정
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextSign = shiftSign === "+" ? "-" : "+";
+                  setShiftSign(nextSign);
+                  onClockShiftChange?.(
+                    (nextSign === "-" ? -1 : 1) * (shiftMin * 60 + shiftSec),
+                  );
+                }}
+                className="h-7 w-7 rounded-lg border border-[var(--pom-line)] bg-[var(--pom-bg)] font-mono text-xs font-semibold text-[var(--pom-ink)] hover:bg-white"
+                title="부호 전환"
+              >
+                {shiftSign}
+              </button>
+              <label className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={0}
+                  max={1440}
+                  value={shiftMin}
+                  onChange={(e) => {
+                    const val = Math.max(0, Number(e.target.value) || 0);
+                    setShiftMin(val);
+                    onClockShiftChange?.(
+                      (shiftSign === "-" ? -1 : 1) * (val * 60 + shiftSec),
+                    );
+                  }}
+                  className="w-14 rounded-xl border border-[var(--pom-line)] px-2 py-1 text-center"
+                />
+                <span className="text-xs text-[var(--pom-muted)]">분</span>
+              </label>
+              <label className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  value={shiftSec}
+                  onChange={(e) => {
+                    const val = Math.min(
+                      59,
+                      Math.max(0, Number(e.target.value) || 0),
+                    );
+                    setShiftSec(val);
+                    onClockShiftChange?.(
+                      (shiftSign === "-" ? -1 : 1) * (shiftMin * 60 + val),
+                    );
+                  }}
+                  className="w-14 rounded-xl border border-[var(--pom-line)] px-2 py-1 text-center"
+                />
+                <span className="text-xs text-[var(--pom-muted)]">초</span>
+              </label>
+            </div>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-3">

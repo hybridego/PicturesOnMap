@@ -28,6 +28,7 @@ type Props = {
   flyToRequest: { gps: GpsPoint; nonce: number } | null;
   placing: boolean;
   showBreadcrumb: boolean;
+  gpxLine?: GpsPoint[] | null;
   onMapClick: (gps: GpsPoint) => void;
   onClusterClick: (ids: string[]) => void;
   onPinClick: (id: string, additive: boolean) => void;
@@ -100,6 +101,7 @@ export function MapViewFallback({
   flyToRequest,
   placing,
   showBreadcrumb,
+  gpxLine,
   onMapClick,
   onClusterClick,
   onPinClick,
@@ -112,6 +114,8 @@ export function MapViewFallback({
   const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
   const markersRef = useRef<Map<string, PomMarker>>(new Map());
   const trailRef = useRef<L.Polyline | null>(null);
+  const gpxTrackRef = useRef<L.Polyline | null>(null);
+  const fittedGpxRef = useRef<GpsPoint[] | null>(null);
   const wedgesRef = useRef<Map<string, L.Polygon>>(new Map());
   const baseMapRef = useRef<BaseMapMode | null>(null);
   const onMapClickRef = useRef(onMapClick);
@@ -235,6 +239,7 @@ export function MapViewFallback({
       markersRef.current.clear();
       wedgesRef.current.clear();
       trailRef.current = null;
+      gpxTrackRef.current = null;
       clusterRef.current = null;
       map.remove();
       mapRef.current = null;
@@ -406,6 +411,43 @@ export function MapViewFallback({
       },
     ).addTo(map);
   }, [photos, showBreadcrumb]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (gpxTrackRef.current) {
+      map.removeLayer(gpxTrackRef.current);
+      gpxTrackRef.current = null;
+    }
+    if (!gpxLine || gpxLine.length < 2) return;
+    gpxTrackRef.current = L.polyline(
+      gpxLine.map((c) => [c.lat, c.lon] as [number, number]),
+      {
+        color: "#2f9e9a",
+        weight: 2.5,
+        opacity: 0.7,
+        lineCap: "round",
+        lineJoin: "round",
+        interactive: false,
+      },
+    ).addTo(map);
+  }, [gpxLine]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !gpxLine || gpxLine.length === 0) {
+      fittedGpxRef.current = null;
+      return;
+    }
+    if (fittedGpxRef.current === gpxLine) return;
+    fittedGpxRef.current = gpxLine;
+    const bounds = L.latLngBounds(
+      gpxLine.map((c) => [c.lat, c.lon] as [number, number]),
+    );
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [60, 60] });
+    }
+  }, [gpxLine]);
 
   useEffect(() => {
     const map = mapRef.current;

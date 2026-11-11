@@ -4,7 +4,7 @@ mod import;
 mod thumbs;
 
 use exif_tool::GpsPoint;
-use gpx_match::{GpxTrack, MatchRequest, MatchSuggestion};
+use gpx_match::{GpxTrack, MatchOptions, MatchRequest, MatchSuggestion};
 use import::PhotoInfo;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -183,16 +183,10 @@ async fn load_gpx_track(path: String) -> Result<GpxTrack, String> {
 async fn match_gpx(
     track: GpxTrack,
     photos: Vec<MatchRequest>,
-    offset_seconds: i64,
-    max_gap_seconds: Option<i64>,
+    options: MatchOptions,
 ) -> Vec<MatchSuggestion> {
     tauri::async_runtime::spawn_blocking(move || {
-        gpx_match::match_photos(
-            &track,
-            &photos,
-            offset_seconds,
-            max_gap_seconds.unwrap_or(120),
-        )
+        gpx_match::match_photos(&track, &photos, &options)
     })
     .await
     .unwrap_or_default()

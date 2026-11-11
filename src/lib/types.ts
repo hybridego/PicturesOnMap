@@ -55,6 +55,14 @@ export type GpxTrack = {
   points: Array<{ lat: number; lon: number; timeUnix: number | null }>;
   pointCount: number;
   timedCount: number;
+  startUnix: number | null;
+  endUnix: number | null;
+};
+
+export type MatchOptions = {
+  defaultOffsetMinutes: number;
+  clockShiftSeconds: number;
+  maxGapSeconds: number;
 };
 
 export type MatchSuggestion = {
@@ -62,6 +70,8 @@ export type MatchSuggestion = {
   gps: GpsPoint | null;
   matched: boolean;
   message: string | null;
+  method?: string | null;
+  deltaSeconds?: number | null;
 };
 
 export type AbsorbMode = "nearest" | "interpolate";

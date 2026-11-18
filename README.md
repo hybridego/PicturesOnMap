@@ -24,9 +24,11 @@ git pull origin main
 ## 기능
 
 ### 1–3차
-- JPEG / PNG / HEIC 가져오기, 일괄 배치, 미배치 필터, GPS 저장
-- 주소 검색, **Lightroom식 클러스터**(같은/근처 좌표 → 숫자 배지 하나, 클릭=전체 선택), fly-to, 지도/위성, GPX 매칭
+- JPEG / PNG / HEIC 가져오기(비동기·진행률 표시, macOS는 `sips`로 HEIC 썸네일/퀵뷰 생성), 일괄 배치, 미배치 필터, GPS 저장
+- 주소 검색, **Lightroom식 클러스터**(MapLibre·Leaflet 모두 숫자 배지 1개, 클릭=전체 선택, spiderfy 없음), fly-to, 지도/위성
+- **GPX 매칭**: 카메라 시간대(`OffsetTimeOriginal` 우선)·시계 보정·허용 간격·선형 보간/최근접·실시간 결과 미리보기·지도 트랙 표시(기존 GPS 덮어쓰기 기본 OFF)
 - **필름→지도 배치**: macOS Tauri는 HTML5 DnD 대신 **포인터 드래그**(mousedown→이동→mouseup)로 바로 배치
+- **샘플 불러오기**: 번들 샘플을 앱 캐시로 복사해 원본을 건드리지 않고 테스트
 
 ### 4차 A
 - **mtime 보존** — ExifTool `-P` **기본 ON** (헤더 토글)
@@ -34,11 +36,34 @@ git pull origin main
 - **촬영시각 breadcrumb** — 헤더 `경로` 토글 (점선 궤적)
 
 ### 4차 B
-- **Space 퀵뷰** — 누름=고해상 프리뷰, 뗌=닫기
+- **Space 퀵뷰** — 누름=고해상 프리뷰(macOS HEIC 포함), 뗌=닫기
 
 ### 4차 C
-- **위치흡수** — 폰 GPS → 카메라 샷 (시간 창·선형 보간, 확인 후 적용)
+- **위치흡수** — 폰 GPS → 카메라 샷 (시간 창·카메라 시계 보정·선형 보간, 확인 후 적용)
 - **촬영 방향** — 핀 드래그로 `GPSImgDirection` + FOV 쐐기
+
+### 작업 안전·편의
+- **실행 취소 / 다시 실행**(`⌘Z` / `⇧⌘Z`) 및 **디스크 기준 미저장 판정**(원위치 복구 시 미저장 해제), 창 닫기 시 미저장 경고
+- **배치 ExifTool 처리**: 읽기·쓰기를 배치 단위 단일 프로세스로 실행
+- **필름스트립 촬영순/이름순 정렬**, **「모두 보기」** 지도 맞춤, **우클릭 메뉴**(위치로 이동·좌표 복사·위치 지우기·Finder에서 보기), OS 파일 드롭 오버레이
+
+## 단축키
+
+| 단축키 | 동작 |
+|--------|------|
+| `⌘Z` / `Ctrl+Z` | 실행 취소 (Undo) |
+| `⇧⌘Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | 다시 실행 (Redo) |
+| `⌘A` / `Ctrl+A` | 보이는 사진 전체 선택 |
+| `⌘S` / `Ctrl+S` | 변경된 GPS 파일에 저장 |
+| `Esc` | 선택 해제 / 팝업·도움말 닫기 |
+| `←` / `→` | 이전 / 다음 사진 선택 |
+| `⇧←` / `⇧→` | 선택 범위 확장 (연속 선택) |
+| `⌘⇧C` / `Ctrl+Shift+C` | 선택한 사진의 GPS 좌표 복사 |
+| `⌘⇧V` / `Ctrl+Shift+V` | 선택한 사진들에 좌표 붙여넣기 |
+| `Space` (누르고 있기) | 퀵뷰 크게 보기 (뗌=닫기) |
+| `⌫` / `Delete` | 선택한 사진 위치 지우기 (세션) |
+| `?` | 단축키 안내 열기 / 닫기 |
+| `우클릭` | 사진 메뉴 (위치로 이동 · 좌표 복사 · 위치 지우기 · Finder에서 보기) |
 
 ## 스택
 
@@ -47,22 +72,31 @@ Tauri 2 · React · TypeScript · Tailwind · MapLibre / Leaflet · ExifTool
 ## 실행
 
 ### 요구 사항
-- Node 20+, Rust stable, ExifTool in PATH
+- Node 20+, Rust stable, ExifTool
 - **macOS:** `xcode-select --install` · `brew install exiftool`
 - Linux: WebKitGTK 4.1 등 Tauri 의존성
-
-```bash
-npm install
-npm run tauri dev
-```
-
-프론트만: `npm run dev` → http://127.0.0.1:43142
+- **ExifTool 탐색 경로:** `EXIFTOOL_PATH` 환경변수 → `PATH`(`exiftool`) → `/opt/homebrew/bin/exiftool` → `/usr/local/bin/exiftool` → `/opt/local/bin/exiftool` → `/usr/bin/exiftool` (Finder 실행 등 셸 PATH가 없는 환경 포함)
+- **썸네일·프리뷰 캐시 위치:** OS별 앱 캐시 디렉터리(`app_cache_dir`) 하위 `thumbs/`(썸네일), `previews/`(HEIC 퀵뷰 프리뷰), `samples-session/`(샘플 세션 복사본)
 
 ### macOS에서 지도가 안 보이거나 “API KEY REQUIRED”일 때
 1. 최신 `main` pull 후 `npm install` → `npm run tauri dev` 재실행  
    (macOS Tauri는 **Leaflet + OSM** 타일 기본; **CARTO는 쓰지 않음**)
 2. `tile.openstreetmap.org` / `services.arcgisonline.com` 네트워크 허용
 3. 개발 URL은 `http://127.0.0.1:43142` (localhost IPv6 혼선 방지)
+
+## 개발·테스트
+
+```bash
+npm install
+npm run tauri dev            # Tauri 데스크톱 앱 개발 실행
+```
+
+프론트만: `npm run dev` → http://127.0.0.1:43142
+
+```bash
+npx tsc --noEmit             # TypeScript 타입 검사
+cd src-tauri && cargo test   # Rust 단위·통합 테스트 (exiftool 미설치 시 통합 테스트는 자동 건너뜀)
+```
 
 ## 지도·타일 / TOS
 
@@ -77,4 +111,4 @@ CARTO basemaps CDN은 키가 필요해 워터마크 타일을 반환하므로 **
 ## EXIF 쓰기
 
 - 원본 overwrite + **`-P` 기본** (파일 mtime 보존)
-- GPS lat/lon (+ 선택적 `GPSImgDirection`)
+- GPS lat/lon (+ 선택적 `GPSImgDirection`), 좌표 이동 시 기존 `GPSAltitude`/`GPSAltitudeRef` 제거, 위치 지우기 시 GPS 태그 전체 삭제(`-GPS:all=`, `-XMP-exif:GPS*=`)

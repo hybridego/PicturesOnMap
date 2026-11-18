@@ -11,10 +11,12 @@ export type Photo = {
   gps: GpsPoint | null;
   /** Compass bearing degrees 0–360 (True), optional */
   direction: number | null;
-  /** Session change not yet written to disk (place, move, or clear) */
+  /** Disk-truth GPS tag on file */
+  diskGps: GpsPoint | null;
+  /** Disk-truth direction tag on file */
+  diskDirection: number | null;
+  /** Session change not yet written to disk (place, move, direction, or clear) */
   dirty: boolean;
-  /** Had GPS tags on disk at import — clearing must persist via ExifTool */
-  fileHadGps: boolean;
   takenAt: string | null;
   takenOffset: string | null;
   thumbUrl: string | null;
@@ -86,9 +88,17 @@ export type AbsorbProposal = {
   donorIds: string[];
 };
 
+export type FilmstripSort = "taken" | "name";
+
+export type FitRequest = {
+  points: GpsPoint[];
+  nonce: number;
+};
+
 export type AppSettings = {
   /** ExifTool -P — preserve file mtime on write (default true) */
   preserveMtime: boolean;
   showBreadcrumb: boolean;
   absorbWindowMinutes: number;
+  filmstripSort: FilmstripSort;
 };

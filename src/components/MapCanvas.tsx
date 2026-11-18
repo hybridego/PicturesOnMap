@@ -10,6 +10,7 @@ type Props = {
   selectedIds: Set<string>;
   baseMap: BaseMapMode;
   flyToRequest: { gps: GpsPoint; nonce: number } | null;
+  fitRequest?: { points: GpsPoint[]; nonce: number } | null;
   placing: boolean;
   showBreadcrumb: boolean;
   gpxLine?: GpsPoint[] | null;
@@ -59,6 +60,7 @@ export function MapCanvas(props: Props) {
           selectedIds={props.selectedIds}
           baseMap={props.baseMap}
           flyToRequest={props.flyToRequest}
+          fitRequest={props.fitRequest ?? null}
           placing={props.placing}
           showBreadcrumb={props.showBreadcrumb}
           gpxLine={props.gpxLine ?? null}

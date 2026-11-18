@@ -23,6 +23,7 @@ type Props = {
   selectedIds: Set<string>;
   baseMap: BaseMapMode;
   flyToRequest: { gps: GpsPoint; nonce: number } | null;
+  fitRequest?: { points: GpsPoint[]; nonce: number } | null;
   placing: boolean;
   showBreadcrumb: boolean;
   gpxLine?: GpsPoint[] | null;
@@ -73,6 +74,7 @@ export function MapView({
   selectedIds,
   baseMap,
   flyToRequest,
+  fitRequest,
   placing,
   showBreadcrumb,
   gpxLine,
@@ -351,6 +353,39 @@ export function MapView({
       duration: 900,
     });
   }, [flyToRequest]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (
+      !map ||
+      !fitRequest ||
+      fitRequest.points.length === 0 ||
+      fatalFiredRef.current
+    ) {
+      return;
+    }
+    if (fitRequest.points.length === 1) {
+      const pt = fitRequest.points[0];
+      map.flyTo({
+        center: [pt.lon, pt.lat],
+        zoom: 15,
+        essential: true,
+        duration: 900,
+      });
+    } else {
+      const bounds = new maplibregl.LngLatBounds();
+      for (const pt of fitRequest.points) {
+        bounds.extend([pt.lon, pt.lat]);
+      }
+      if (!bounds.isEmpty()) {
+        map.fitBounds(bounds, {
+          padding: { top: 60, bottom: 170, left: 60, right: 60 },
+          maxZoom: 16,
+          duration: 900,
+        });
+      }
+    }
+  }, [fitRequest]);
 
   useEffect(() => {
     const map = mapRef.current;

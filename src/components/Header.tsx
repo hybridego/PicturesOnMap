@@ -13,6 +13,11 @@ type Props = {
   settings: AppSettings;
   onSettingsChange: (patch: Partial<AppSettings>) => void;
   searchSlot: React.ReactNode;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onOpenShortcutHelp?: () => void;
 };
 
 export function Header({
@@ -28,6 +33,11 @@ export function Header({
   settings,
   onSettingsChange,
   searchSlot,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
+  onOpenShortcutHelp,
 }: Props) {
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-4 px-5 pt-4">
@@ -151,6 +161,38 @@ export function Header({
           mtime 보존
         </label>
 
+        <div className="flex items-center gap-0.5 rounded-full border border-[var(--pom-line)] bg-white/90 p-1 shadow-[var(--pom-shadow)] backdrop-blur">
+          <button
+            type="button"
+            onClick={onUndo}
+            disabled={!canUndo}
+            className="grid h-7 w-7 place-items-center rounded-full text-[var(--pom-ink)] transition hover:bg-[var(--pom-accent-soft)] disabled:cursor-not-allowed disabled:opacity-30"
+            title="실행 취소 (⌘Z)"
+            aria-label="실행 취소"
+          >
+            <UndoIcon />
+          </button>
+          <button
+            type="button"
+            onClick={onRedo}
+            disabled={!canRedo}
+            className="grid h-7 w-7 place-items-center rounded-full text-[var(--pom-ink)] transition hover:bg-[var(--pom-accent-soft)] disabled:cursor-not-allowed disabled:opacity-30"
+            title="다시 실행 (⇧⌘Z)"
+            aria-label="다시 실행"
+          >
+            <RedoIcon />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenShortcutHelp}
+            className="grid h-7 w-7 place-items-center rounded-full text-xs font-bold text-[var(--pom-muted)] transition hover:bg-[var(--pom-accent-soft)] hover:text-[var(--pom-ink)]"
+            title="단축키 안내 (?)"
+            aria-label="단축키 안내"
+          >
+            ?
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={onSave}
@@ -167,6 +209,24 @@ export function Header({
         </button>
       </div>
     </header>
+  );
+}
+
+function UndoIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11" />
+    </svg>
+  );
+}
+
+function RedoIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="m15 14 5-5-5-5" />
+      <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13" />
+    </svg>
   );
 }
 

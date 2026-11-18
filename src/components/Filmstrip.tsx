@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import type { Photo } from "../lib/types";
+import type { FilmstripSort, Photo } from "../lib/types";
 import {
   cancelPlaceDrag,
   idsForFilmstripDrag,
@@ -20,6 +20,8 @@ type Props = {
   onCopyGps: (id: string) => void;
   onRevealInFinder: (path: string) => void;
   totalCount: number;
+  sort?: FilmstripSort;
+  onSortChange?: (sort: FilmstripSort) => void;
 };
 
 const DRAG_THRESHOLD_PX = 6;
@@ -35,6 +37,8 @@ export function Filmstrip({
   onCopyGps,
   onRevealInFinder,
   totalCount,
+  sort = "taken",
+  onSortChange,
 }: Props) {
   const pointerDragRef = useRef<{
     photoId: string;
@@ -110,15 +114,43 @@ export function Filmstrip({
               {unplacedOnly ? ` / ${totalCount}` : ""}장
             </span>
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[var(--pom-line)] bg-[var(--pom-bg)] px-3 py-1.5 text-sm">
-            <input
-              type="checkbox"
-              checked={unplacedOnly}
-              onChange={(e) => onToggleUnplaced(e.target.checked)}
-              className="accent-[var(--pom-accent)]"
-            />
-            미배치만 보기
-          </label>
+          <div className="flex items-center gap-2">
+            {onSortChange && (
+              <div className="flex rounded-full border border-[var(--pom-line)] bg-[var(--pom-bg)] p-0.5 text-xs text-[var(--pom-muted)]">
+                <button
+                  type="button"
+                  onClick={() => onSortChange("taken")}
+                  className={`rounded-full px-2.5 py-1 transition ${
+                    sort === "taken"
+                      ? "bg-white font-medium text-[var(--pom-ink)] shadow-sm"
+                      : "hover:text-[var(--pom-ink)]"
+                  }`}
+                >
+                  촬영순
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSortChange("name")}
+                  className={`rounded-full px-2.5 py-1 transition ${
+                    sort === "name"
+                      ? "bg-white font-medium text-[var(--pom-ink)] shadow-sm"
+                      : "hover:text-[var(--pom-ink)]"
+                  }`}
+                >
+                  이름순
+                </button>
+              </div>
+            )}
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[var(--pom-line)] bg-[var(--pom-bg)] px-3 py-1.5 text-sm">
+              <input
+                type="checkbox"
+                checked={unplacedOnly}
+                onChange={(e) => onToggleUnplaced(e.target.checked)}
+                className="accent-[var(--pom-accent)]"
+              />
+              미배치만 보기
+            </label>
+          </div>
         </div>
 
         {photos.length === 0 ? (
@@ -142,6 +174,7 @@ export function Filmstrip({
               return (
                 <div
                   key={photo.id}
+                  data-photo-id={photo.id}
                   className="relative shrink-0"
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -342,6 +375,8 @@ function FilmstripThumb({ photo }: { photo: Photo }) {
     <img
       src={photo.thumbUrl}
       alt={photo.name}
+      loading="lazy"
+      decoding="async"
       className="pointer-events-none h-full w-full object-cover"
       draggable={false}
       onError={() => setImgError(true)}

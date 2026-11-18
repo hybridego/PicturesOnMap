@@ -55,13 +55,13 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
     };
 
     window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true); // capture: runs before App's global Esc handler
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("wheel", onScroll, { passive: true });
 
     return () => {
       window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("wheel", onScroll);
     };

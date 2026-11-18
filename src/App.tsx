@@ -13,6 +13,7 @@ import { GpxPanel } from "./components/GpxPanel";
 import { QuickView } from "./components/QuickView";
 import { AbsorbDialog } from "./components/AbsorbDialog";
 import { PlaceDragGhost } from "./components/PlaceDragGhost";
+import { ShortcutHelpModal } from "./components/ShortcutHelpModal";
 import { usePhotos } from "./hooks/usePhotos";
 import { loadSettings, saveSettings } from "./lib/settings";
 import { proposeTimeAbsorb } from "./lib/timeAbsorb";
@@ -31,9 +32,11 @@ import type {
   AbsorbProposal,
   AppSettings,
   BaseMapMode,
+  FitRequest,
   GpsPoint,
   GpxTrack,
   MatchSuggestion,
+  Photo,
 } from "./lib/types";
 
 function isTypingTarget(el: EventTarget | null) {
@@ -48,7 +51,11 @@ function isTypingTarget(el: EventTarget | null) {
 }
 
 export default function App() {
-  const photosApi = usePhotos();
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const photosApi = usePhotos(settings.filmstripSort);
   const apiRef = useRef(photosApi);
   apiRef.current = photosApi;
 
@@ -60,6 +67,7 @@ export default function App() {
     gps: GpsPoint;
     nonce: number;
   } | null>(null);
+  const [fitRequest, setFitRequest] = useState<FitRequest | null>(null);
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [gpxTrack, setGpxTrack] = useState<GpxTrack | null>(null);
@@ -68,12 +76,20 @@ export default function App() {
   );
   const [gpxMatching, setGpxMatching] = useState(false);
   const gpxMatchSeqRef = useRef(0);
-  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [quickViewOpen, setQuickViewOpen] = useState(false);
   const [absorbOpen, setAbsorbOpen] = useState(false);
   const [absorbClockShift, setAbsorbClockShift] = useState(0);
   const [absorbProposals, setAbsorbProposals] = useState<AbsorbProposal[]>([]);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
+  const shortcutHelpOpenRef = useRef(shortcutHelpOpen);
+  shortcutHelpOpenRef.current = shortcutHelpOpen;
+
+  const isModalOpenRef = useRef(false);
+  isModalOpenRef.current = !!photosApi.saveProgress?.running || absorbOpen;
+
+  const arrowAnchorIdxRef = useRef<number | null>(null);
+  const arrowCursorIdxRef = useRef<number | null>(null);
 
   const gpxLine = useMemo<GpsPoint[] | null>(() => {
     if (!gpxTrack || gpxTrack.points.length === 0) return null;
@@ -88,6 +104,15 @@ export default function App() {
       saveSettings(next);
       return next;
     });
+  }, []);
+
+  const fitToImported = useCallback((loaded: Photo[]) => {
+    const points = loaded
+      .map((p) => p.gps)
+      .filter((g): g is GpsPoint => g !== null);
+    if (points.length > 0) {
+      setFitRequest({ points, nonce: Date.now() });
+    }
   }, []);
 
   useEffect(() => {
@@ -133,7 +158,16 @@ export default function App() {
           } else if (event.payload.type === "drop") {
             setIsDraggingOver(false);
             const paths = event.payload.paths;
-            if (paths?.length) void apiRef.current.importFromPaths(paths);
+            if (paths?.length) {
+              void apiRef.current.importFromPaths(paths).then((loaded) => {
+                const points = loaded
+                  .map((p) => p.gps)
+                  .filter((g): g is GpsPoint => g !== null);
+                if (points.length > 0) {
+                  setFitRequest({ points, nonce: Date.now() });
+                }
+              });
+            }
           }
         });
         if (disposed) {
@@ -171,13 +205,73 @@ export default function App() {
     };
   }, []);
 
-  // Keyboard: copy/paste GPS, Space quickview (registered once, reads latest state via ref)
+  // Keyboard shortcuts (registered once, reads latest state via ref)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
+
+      // Ignore general shortcuts while a modal dialog is open
+      if (isModalOpenRef.current) return;
+
+      // Shortcut help modal open: close on Escape or ?
+      if (shortcutHelpOpenRef.current) {
+        if (e.key === "Escape" || e.key === "?") {
+          e.preventDefault();
+          setShortcutHelpOpen(false);
+        }
+        return;
+      }
+
+      // ? toggles shortcut help
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutHelpOpen((prev) => !prev);
+        return;
+      }
+
       const mod = e.metaKey || e.ctrlKey;
       const api = apiRef.current;
 
+      // Undo: ⌘Z / Ctrl+Z (without shift)
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        const n = api.undo();
+        if (n > 0) {
+          setToast(`실행 취소 · ${n}장`);
+        }
+        return;
+      }
+
+      // Redo: ⇧⌘Z / Ctrl+Shift+Z / Ctrl+Y / ⌘Y
+      const isRedo =
+        (mod && e.shiftKey && e.key.toLowerCase() === "z") ||
+        (mod && !e.shiftKey && e.key.toLowerCase() === "y");
+      if (isRedo) {
+        e.preventDefault();
+        const n = api.redo();
+        if (n > 0) {
+          setToast(`다시 실행 · ${n}장`);
+        }
+        return;
+      }
+
+      // Select all: ⌘A / Ctrl+A
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        api.selectMany(api.visiblePhotos.map((p) => p.id));
+        return;
+      }
+
+      // Save GPS: ⌘S / Ctrl+S (preventDefault always to avoid browser save)
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (api.dirtyCount > 0) {
+          void api.saveDirtyGps(settingsRef.current.preserveMtime);
+        }
+        return;
+      }
+
+      // Copy GPS: ⌘⇧C / Ctrl+Shift+C
       if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
         const gps = api.copyGpsFromSelection();
@@ -188,6 +282,8 @@ export default function App() {
         );
         return;
       }
+
+      // Paste GPS: ⌘⇧V / Ctrl+Shift+V
       if (mod && e.shiftKey && e.key.toLowerCase() === "v") {
         e.preventDefault();
         const n = api.pasteGpsToSelection();
@@ -201,6 +297,7 @@ export default function App() {
         return;
       }
 
+      // Quickview: Space press-and-hold
       if (e.code === "Space" && !e.repeat) {
         if (api.selectedPhotos.length === 0) return;
         e.preventDefault();
@@ -208,6 +305,18 @@ export default function App() {
         return;
       }
 
+      // Escape: clear selection (only if no place-drag in progress and context menu didn't handle it)
+      if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
+        if (getPlaceDrag()) return;
+        if (api.selectedIds.size > 0) {
+          e.preventDefault();
+          api.clearSelection();
+          return;
+        }
+      }
+
+      // Delete location: Delete / Backspace
       if (e.key === "Delete" || e.key === "Backspace") {
         const placed = api.selectedPhotos.filter((p) => p.gps);
         if (placed.length === 0) return;
@@ -218,8 +327,97 @@ export default function App() {
             ? "위치 지움 · 필요하면 GPS 저장으로 파일에도 반영"
             : `${placed.length}장 위치 지움`,
         );
+        return;
+      }
+
+      // Arrow navigation: ← / → and ⇧← / ⇧→
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        const list = api.visiblePhotos;
+        if (list.length === 0) return;
+
+        const isLeft = e.key === "ArrowLeft";
+        const isShift = e.shiftKey;
+
+        const selectedIndices: number[] = [];
+        list.forEach((p, idx) => {
+          if (api.selectedIds.has(p.id)) selectedIndices.push(idx);
+        });
+
+        if (isShift) {
+          let anchorIdx = arrowAnchorIdxRef.current;
+          if (
+            anchorIdx === null ||
+            anchorIdx < 0 ||
+            anchorIdx >= list.length ||
+            !api.selectedIds.has(list[anchorIdx].id)
+          ) {
+            anchorIdx = selectedIndices.length > 0 ? selectedIndices[0] : 0;
+            arrowAnchorIdxRef.current = anchorIdx;
+          }
+
+          let cursorIdx = arrowCursorIdxRef.current;
+          if (
+            cursorIdx === null ||
+            cursorIdx < 0 ||
+            cursorIdx >= list.length ||
+            !api.selectedIds.has(list[cursorIdx].id)
+          ) {
+            cursorIdx =
+              selectedIndices.length > 0
+                ? isLeft
+                  ? selectedIndices[0]
+                  : selectedIndices[selectedIndices.length - 1]
+                : anchorIdx;
+          }
+
+          const nextCursor = isLeft
+            ? Math.max(0, cursorIdx - 1)
+            : Math.min(list.length - 1, cursorIdx + 1);
+          arrowCursorIdxRef.current = nextCursor;
+
+          const [lo, hi] =
+            anchorIdx < nextCursor
+              ? [anchorIdx, nextCursor]
+              : [nextCursor, anchorIdx];
+          const newSelected = list.slice(lo, hi + 1).map((p) => p.id);
+          api.selectMany(newSelected);
+
+          const targetPhoto = list[nextCursor];
+          const el = document.querySelector(
+            `[data-photo-id="${targetPhoto.id}"]`,
+          );
+          el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        } else {
+          let curIdx = -1;
+          if (selectedIndices.length > 0) {
+            curIdx = isLeft
+              ? selectedIndices[0]
+              : selectedIndices[selectedIndices.length - 1];
+          }
+          let nextIdx: number;
+          if (curIdx === -1) {
+            nextIdx = isLeft ? list.length - 1 : 0;
+          } else {
+            nextIdx = isLeft
+              ? Math.max(0, curIdx - 1)
+              : Math.min(list.length - 1, curIdx + 1);
+          }
+          arrowAnchorIdxRef.current = nextIdx;
+          arrowCursorIdxRef.current = nextIdx;
+
+          const targetPhoto = list[nextIdx];
+          api.selectPhoto(targetPhoto.id, { additive: false });
+
+          const el = document.querySelector(
+            `[data-photo-id="${targetPhoto.id}"]`,
+          );
+          el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+        return;
       }
     };
+
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") setQuickViewOpen(false);
     };
@@ -279,13 +477,19 @@ export default function App() {
 
   const openFiles = useCallback(async () => {
     const paths = await pickPhotosOrFolder();
-    if (paths) await photosApi.importFromPaths(paths);
-  }, [photosApi]);
+    if (paths) {
+      const loaded = await photosApi.importFromPaths(paths);
+      fitToImported(loaded);
+    }
+  }, [photosApi, fitToImported]);
 
   const openFolder = useCallback(async () => {
     const paths = await pickFolder();
-    if (paths) await photosApi.importFromPaths(paths);
-  }, [photosApi]);
+    if (paths) {
+      const loaded = await photosApi.importFromPaths(paths);
+      fitToImported(loaded);
+    }
+  }, [photosApi, fitToImported]);
 
   const openGpx = useCallback(async () => {
     const path = await pickGpx();
@@ -375,6 +579,7 @@ export default function App() {
         selectedIds={photosApi.selectedIds}
         baseMap={baseMap}
         flyToRequest={flyToRequest}
+        fitRequest={fitRequest}
         placing={placing}
         showBreadcrumb={settings.showBreadcrumb}
         gpxLine={gpxLine}
@@ -402,6 +607,17 @@ export default function App() {
         onOpenAbsorb={openAbsorb}
         settings={settings}
         onSettingsChange={patchSettings}
+        canUndo={photosApi.canUndo}
+        canRedo={photosApi.canRedo}
+        onUndo={() => {
+          const n = photosApi.undo();
+          if (n > 0) setToast(`실행 취소 · ${n}장`);
+        }}
+        onRedo={() => {
+          const n = photosApi.redo();
+          if (n > 0) setToast(`다시 실행 · ${n}장`);
+        }}
+        onOpenShortcutHelp={() => setShortcutHelpOpen((prev) => !prev)}
         searchSlot={
           <AddressSearch
             onSelect={(hit) =>
@@ -423,7 +639,8 @@ export default function App() {
               void (async () => {
                 try {
                   const samplesDir = await prepareSamples();
-                  await photosApi.importFromPaths([samplesDir]);
+                  const loaded = await photosApi.importFromPaths([samplesDir]);
+                  fitToImported(loaded);
                 } catch (e) {
                   setToast(e instanceof Error ? e.message : String(e));
                 }
@@ -520,6 +737,25 @@ export default function App() {
       <QuickView photo={quickViewPhoto} open={quickViewOpen} />
       <PlaceDragGhost />
 
+      {/* Map "모두 보기" button */}
+      <div className="absolute bottom-[132px] right-5 z-20">
+        <button
+          type="button"
+          onClick={() => {
+            const points = photosApi.placedPhotos.map((p) => p.gps);
+            if (points.length > 0) {
+              setFitRequest({ points, nonce: Date.now() });
+            }
+          }}
+          disabled={photosApi.placedPhotos.length === 0}
+          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--pom-line)] bg-white/90 px-3 py-1.5 text-xs font-medium text-[var(--pom-ink)] shadow-[var(--pom-shadow)] backdrop-blur transition enabled:hover:bg-[var(--pom-accent-soft)] enabled:hover:text-[var(--pom-accent-strong)] disabled:cursor-not-allowed disabled:opacity-40"
+          title="배치된 모든 사진이 보이도록 지도 맞추기"
+        >
+          <FitIcon />
+          <span>모두 보기</span>
+        </button>
+      </div>
+
       <Filmstrip
         photos={photosApi.visiblePhotos}
         selectedIds={photosApi.selectedIds}
@@ -553,6 +789,8 @@ export default function App() {
           }
         }}
         totalCount={photosApi.photos.length}
+        sort={settings.filmstripSort}
+        onSortChange={(sort) => patchSettings({ filmstripSort: sort })}
       />
 
       {statusHint && (
@@ -598,6 +836,29 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <ShortcutHelpModal
+        open={shortcutHelpOpen}
+        onClose={() => setShortcutHelpOpen(false)}
+      />
     </div>
+  );
+}
+
+function FitIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+    </svg>
   );
 }

@@ -10,15 +10,18 @@ import type {
 } from "./types";
 
 function fromDto(dto: PhotoDto): Photo {
+  const diskGps = dto.gps ? { ...dto.gps } : null;
+  const diskDirection = dto.direction ?? null;
   return {
     id: dto.id,
     path: dto.path,
     name: dto.name,
     format: dto.format,
-    gps: dto.gps,
-    direction: dto.direction ?? null,
+    gps: dto.gps ? { ...dto.gps } : null,
+    direction: diskDirection,
+    diskGps,
+    diskDirection,
     dirty: false,
-    fileHadGps: !!dto.gps,
     takenAt: dto.takenAt,
     takenOffset: dto.takenOffset ?? null,
     thumbUrl: dto.thumbPath

@@ -6,6 +6,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   preserveMtime: true,
   showBreadcrumb: false,
   absorbWindowMinutes: 5,
+  filmstripSort: "taken",
 };
 
 export function loadSettings(): AppSettings {
@@ -20,6 +21,7 @@ export function loadSettings(): AppSettings {
         typeof parsed.absorbWindowMinutes === "number"
           ? parsed.absorbWindowMinutes
           : 5,
+      filmstripSort: parsed.filmstripSort === "name" ? "name" : "taken",
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

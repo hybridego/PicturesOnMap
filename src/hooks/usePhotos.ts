@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { GpsPoint, Photo, SaveProgress, WriteResult } from "../lib/types";
+import type { FilmstripSort, GpsPoint, Photo, SaveProgress, WriteResult } from "../lib/types";
 import { importPhotos, isTauri, writeGpsBatch } from "../lib/tauriApi";
+import { parseWallClock } from "../lib/time";
 
 function demoThumb(seed: number): string {
   const colors = ["#2f9e9a", "#5b8def", "#c45c5c"];
@@ -10,18 +11,74 @@ function demoThumb(seed: number): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
+export function coordsEqual(
+  a: GpsPoint | null | undefined,
+  b: GpsPoint | null | undefined,
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return Math.abs(a.lat - b.lat) <= 1e-7 && Math.abs(a.lon - b.lon) <= 1e-7;
+}
+
+export function directionsEqual(
+  a: number | null | undefined,
+  b: number | null | undefined,
+): boolean {
+  if (a == null && b == null) return true;
+  if (a == null || b == null) return false;
+  return Math.abs(a - b) <= 0.01;
+}
+
+export function computeDirty(p: {
+  gps: GpsPoint | null;
+  diskGps: GpsPoint | null;
+  direction: number | null;
+  diskDirection: number | null;
+}): boolean {
+  const gpsDiffers = !coordsEqual(p.gps, p.diskGps);
+  const dirDiffers = !directionsEqual(p.direction, p.diskDirection);
+  return gpsDiffers || dirDiffers;
+}
+
+function comparePhotos(a: Photo, b: Photo, sort: FilmstripSort): number {
+  if (sort === "name") {
+    return a.name.localeCompare(b.name, "ko", { numeric: true });
+  }
+  const timeA = parseWallClock(a.takenAt);
+  const timeB = parseWallClock(b.takenAt);
+  if (timeA !== null && timeB !== null) {
+    if (timeA !== timeB) return timeA - timeB;
+    return a.name.localeCompare(b.name, "ko", { numeric: true });
+  }
+  if (timeA !== null && timeB === null) return -1;
+  if (timeA === null && timeB !== null) return 1;
+  return a.name.localeCompare(b.name, "ko", { numeric: true });
+}
+
 function mergePhotos(existing: Photo[], incoming: Photo[]): Photo[] {
   const byPath = new Map(existing.map((p) => [p.path, p]));
   for (const photo of incoming) {
     const prev = byPath.get(photo.path);
     if (prev) {
+      // Re-import refreshes disk truth from the file; session edits survive only if still unsaved.
+      const diskGps = photo.diskGps;
+      const diskDirection = photo.diskDirection;
+      const nextGps = prev.dirty ? prev.gps : diskGps;
+      const nextDir = prev.dirty ? prev.direction : diskDirection;
+      const dirty = computeDirty({
+        gps: nextGps,
+        diskGps,
+        direction: nextDir,
+        diskDirection,
+      });
       byPath.set(photo.path, {
         ...photo,
         id: prev.id,
-        gps: prev.dirty ? prev.gps : photo.gps ?? prev.gps,
-        direction: prev.dirty ? prev.direction : photo.direction ?? prev.direction,
-        dirty: prev.dirty,
-        fileHadGps: prev.fileHadGps || photo.fileHadGps,
+        gps: nextGps,
+        direction: nextDir,
+        diskGps,
+        diskDirection,
+        dirty,
       });
     } else {
       byPath.set(photo.path, photo);
@@ -30,7 +87,19 @@ function mergePhotos(existing: Photo[], incoming: Photo[]): Photo[] {
   return Array.from(byPath.values());
 }
 
-export function usePhotos() {
+type PhotoSnapshot = {
+  id: string;
+  gps: GpsPoint | null;
+  direction: number | null;
+};
+
+type HistoryEntry = {
+  before: PhotoSnapshot[];
+  after: PhotoSnapshot[];
+  timestamp?: number;
+};
+
+export function usePhotos(sort: FilmstripSort = "taken") {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [unplacedOnly, setUnplacedOnly] = useState(false);
@@ -43,17 +112,25 @@ export function usePhotos() {
   const [saveProgress, setSaveProgress] = useState<SaveProgress | null>(null);
   const [gpsClipboard, setGpsClipboard] = useState<GpsPoint | null>(null);
 
+  const [undoStack, setUndoStack] = useState<HistoryEntry[]>([]);
+  const [redoStack, setRedoStack] = useState<HistoryEntry[]>([]);
+
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  const undoStackRef = useRef(undoStack);
+  undoStackRef.current = undoStack;
+  const redoStackRef = useRef(redoStack);
+  redoStackRef.current = redoStack;
+
   const visiblePhotos = useMemo(() => {
-    if (!unplacedOnly) return photos;
-    return photos.filter((p) => !p.gps);
-  }, [photos, unplacedOnly]);
+    const filtered = unplacedOnly ? photos.filter((p) => !p.gps) : photos.slice();
+    filtered.sort((a, b) => comparePhotos(a, b, sort));
+    return filtered;
+  }, [photos, unplacedOnly, sort]);
 
   /** Dirty place/move (has GPS) or dirty clear (no GPS but must write). */
   const dirtyCount = useMemo(
-    () =>
-      photos.filter(
-        (p) => p.dirty && (p.gps != null || p.fileHadGps),
-      ).length,
+    () => photos.filter((p) => p.dirty).length,
     [photos],
   );
 
@@ -67,8 +144,112 @@ export function usePhotos() {
     [photos, selectedIds],
   );
 
-  const importFromPaths = useCallback(async (paths: string[]) => {
-    if (!paths.length) return;
+  const recordMutation = useCallback(
+    (before: PhotoSnapshot[], after: PhotoSnapshot[], coalesceKey?: string) => {
+      if (before.length === 0) return;
+      setUndoStack((prev) => {
+        if (coalesceKey && prev.length > 0) {
+          const last = prev[prev.length - 1];
+          if (
+            last.before.length === 1 &&
+            last.after.length === 1 &&
+            last.before[0].id === before[0].id &&
+            coordsEqual(last.before[0].gps, before[0].gps) &&
+            Date.now() - (last.timestamp ?? 0) < 1000
+          ) {
+            const updatedEntry: HistoryEntry = {
+              before: last.before,
+              after,
+              timestamp: Date.now(),
+            };
+            return [...prev.slice(0, -1), updatedEntry];
+          }
+        }
+        const entry: HistoryEntry = {
+          before,
+          after,
+          timestamp: Date.now(),
+        };
+        return [...prev.slice(-99), entry];
+      });
+      setRedoStack([]);
+    },
+    [],
+  );
+
+  const canUndo = undoStack.length > 0;
+  const canRedo = redoStack.length > 0;
+
+  const undo = useCallback((): number => {
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return 0;
+    const entry = stack[stack.length - 1];
+    const nextUndo = stack.slice(0, -1);
+    undoStackRef.current = nextUndo;
+    setUndoStack(nextUndo);
+
+    const byId = new Map(entry.before.map((b) => [b.id, b]));
+    const currentPhotos = photosRef.current;
+    const matching = currentPhotos.filter((p) => byId.has(p.id));
+    if (matching.length === 0) {
+      setRedoStack((prev) => [...prev, entry]);
+      return 0;
+    }
+
+    const affectedIds = matching.map((p) => p.id);
+    setPhotos((prev) =>
+      prev.map((p) => {
+        const snap = byId.get(p.id);
+        if (!snap) return p;
+        const next: Photo = {
+          ...p,
+          gps: snap.gps ? { ...snap.gps } : null,
+          direction: snap.direction,
+        };
+        return { ...next, dirty: computeDirty(next) };
+      }),
+    );
+    setSelectedIds(new Set(affectedIds));
+    setRedoStack((prev) => [...prev, entry]);
+    return affectedIds.length;
+  }, []);
+
+  const redo = useCallback((): number => {
+    const stack = redoStackRef.current;
+    if (stack.length === 0) return 0;
+    const entry = stack[stack.length - 1];
+    const nextRedo = stack.slice(0, -1);
+    redoStackRef.current = nextRedo;
+    setRedoStack(nextRedo);
+
+    const byId = new Map(entry.after.map((b) => [b.id, b]));
+    const currentPhotos = photosRef.current;
+    const matching = currentPhotos.filter((p) => byId.has(p.id));
+    if (matching.length === 0) {
+      setUndoStack((prev) => [...prev, entry]);
+      return 0;
+    }
+
+    const affectedIds = matching.map((p) => p.id);
+    setPhotos((prev) =>
+      prev.map((p) => {
+        const snap = byId.get(p.id);
+        if (!snap) return p;
+        const next: Photo = {
+          ...p,
+          gps: snap.gps ? { ...snap.gps } : null,
+          direction: snap.direction,
+        };
+        return { ...next, dirty: computeDirty(next) };
+      }),
+    );
+    setSelectedIds(new Set(affectedIds));
+    setUndoStack((prev) => [...prev, entry]);
+    return affectedIds.length;
+  }, []);
+
+  const importFromPaths = useCallback(async (paths: string[]): Promise<Photo[]> => {
+    if (!paths.length) return [];
     setImporting(true);
     setImportProgress(null);
     setImportError(null);
@@ -89,8 +270,9 @@ export function usePhotos() {
       }
     }
 
+    let loaded: Photo[] = [];
     try {
-      const loaded = await importPhotos(paths);
+      loaded = await importPhotos(paths);
       setPhotos((prev) => mergePhotos(prev, loaded));
       if (loaded.length === 1) {
         setSelectedIds(new Set([loaded[0].id]));
@@ -103,6 +285,7 @@ export function usePhotos() {
       setImportProgress(null);
       setImporting(false);
     }
+    return loaded;
   }, []);
 
   const loadDemoPhotos = useCallback(() => {
@@ -113,8 +296,9 @@ export function usePhotos() {
       format: "jpg",
       gps: null,
       direction: null,
+      diskGps: null,
+      diskDirection: null,
       dirty: false,
-      fileHadGps: false,
       takenAt: null,
       takenOffset: null,
       thumbUrl: demoThumb(n),
@@ -156,53 +340,144 @@ export function usePhotos() {
   const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
 
   const placeSelectedAt = useCallback((gps: GpsPoint) => {
+    const cur = photosRef.current;
+    const targets = cur.filter((p) => selectedIds.has(p.id));
+    if (!targets.length) return;
+    const before: PhotoSnapshot[] = targets.map((p) => ({
+      id: p.id,
+      gps: p.gps ? { ...p.gps } : null,
+      direction: p.direction,
+    }));
+    const after: PhotoSnapshot[] = targets.map((p) => ({
+      id: p.id,
+      gps: { ...gps },
+      direction: p.direction,
+    }));
     setPhotos((prev) =>
-      prev.map((p) =>
-        selectedIds.has(p.id) ? { ...p, gps, dirty: true } : p,
-      ),
+      prev.map((p) => {
+        if (!selectedIds.has(p.id)) return p;
+        const next = { ...p, gps: { ...gps } };
+        return { ...next, dirty: computeDirty(next) };
+      }),
     );
-  }, [selectedIds]);
+    recordMutation(before, after);
+  }, [recordMutation, selectedIds]);
 
-  const placeIdsAt = useCallback((ids: string[], gps: GpsPoint) => {
-    const idSet = new Set(ids);
-    setPhotos((prev) =>
-      prev.map((p) => (idSet.has(p.id) ? { ...p, gps, dirty: true } : p)),
-    );
-  }, []);
+  const placeIdsAt = useCallback(
+    (ids: string[], gps: GpsPoint) => {
+      const idSet = new Set(ids);
+      const cur = photosRef.current;
+      const targets = cur.filter((p) => idSet.has(p.id));
+      if (!targets.length) return;
+      const before: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: p.gps ? { ...p.gps } : null,
+        direction: p.direction,
+      }));
+      const after: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: { ...gps },
+        direction: p.direction,
+      }));
+      setPhotos((prev) =>
+        prev.map((p) => {
+          if (!idSet.has(p.id)) return p;
+          const next = { ...p, gps: { ...gps } };
+          return { ...next, dirty: computeDirty(next) };
+        }),
+      );
+      recordMutation(before, after);
+    },
+    [recordMutation],
+  );
 
   const applyGpsMap = useCallback(
     (updates: Record<string, GpsPoint>) => {
+      const cur = photosRef.current;
+      const targets = cur.filter((p) => updates[p.id] != null);
+      if (!targets.length) return;
+      const before: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: p.gps ? { ...p.gps } : null,
+        direction: p.direction,
+      }));
+      const after: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: { ...updates[p.id] },
+        direction: p.direction,
+      }));
       setPhotos((prev) =>
-        prev.map((p) =>
-          updates[p.id]
-            ? { ...p, gps: updates[p.id], dirty: true }
-            : p,
-        ),
+        prev.map((p) => {
+          const u = updates[p.id];
+          if (!u) return p;
+          const next = { ...p, gps: { ...u } };
+          return { ...next, dirty: computeDirty(next) };
+        }),
       );
+      recordMutation(before, after);
     },
-    [],
+    [recordMutation],
   );
 
-  const clearLocationForIds = useCallback((ids: string[]) => {
-    const idSet = new Set(ids);
-    setPhotos((prev) =>
-      prev.map((p) => {
-        if (!idSet.has(p.id) || !p.gps) return p;
-        // Session-only place → just drop dirty. File GPS → must persist clear.
-        const dirty = p.fileHadGps;
-        return { ...p, gps: null, direction: null, dirty };
-      }),
-    );
-  }, []);
+  const clearLocationForIds = useCallback(
+    (ids: string[]) => {
+      const idSet = new Set(ids);
+      const cur = photosRef.current;
+      const targets = cur.filter((p) => idSet.has(p.id) && p.gps != null);
+      if (!targets.length) return;
+      const before: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: { ...p.gps! },
+        direction: p.direction,
+      }));
+      const after: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: null,
+        direction: null,
+      }));
+      setPhotos((prev) =>
+        prev.map((p) => {
+          if (!idSet.has(p.id) || !p.gps) return p;
+          const next = { ...p, gps: null, direction: null };
+          return { ...next, dirty: computeDirty(next) };
+        }),
+      );
+      recordMutation(before, after);
+    },
+    [recordMutation],
+  );
 
-  const setDirectionForId = useCallback((id: string, direction: number) => {
-    const d = ((direction % 360) + 360) % 360;
-    setPhotos((prev) =>
-      prev.map((p) =>
-        p.id === id && p.gps ? { ...p, direction: d, dirty: true } : p,
-      ),
-    );
-  }, []);
+  const setDirectionForId = useCallback(
+    (id: string, direction: number) => {
+      const d = ((direction % 360) + 360) % 360;
+      const cur = photosRef.current;
+      const target = cur.find((p) => p.id === id && p.gps);
+      if (!target) return;
+      const before: PhotoSnapshot[] = [
+        {
+          id: target.id,
+          gps: target.gps ? { ...target.gps } : null,
+          direction: target.direction,
+        },
+      ];
+      const after: PhotoSnapshot[] = [
+        {
+          id: target.id,
+          gps: target.gps ? { ...target.gps } : null,
+          direction: d,
+        },
+      ];
+      setPhotos((prev) =>
+        prev.map((p) => {
+          if (p.id !== id || !p.gps) return p;
+          const next = { ...p, direction: d };
+          return { ...next, dirty: computeDirty(next) };
+        }),
+      );
+      recordMutation(before, after, `dir-${id}`);
+    },
+    [recordMutation],
+  );
 
   const copyGpsFromSelection = useCallback(
     (targetId?: string): GpsPoint | null => {
@@ -222,21 +497,34 @@ export function usePhotos() {
 
   const pasteGpsToSelection = useCallback((): number => {
     if (!gpsClipboard || selectedIds.size === 0) return 0;
-    const n = selectedIds.size;
     const clip = { ...gpsClipboard };
+    const cur = photosRef.current;
+    const targets = cur.filter((p) => selectedIds.has(p.id));
+    if (!targets.length) return 0;
+    const before: PhotoSnapshot[] = targets.map((p) => ({
+      id: p.id,
+      gps: p.gps ? { ...p.gps } : null,
+      direction: p.direction,
+    }));
+    const after: PhotoSnapshot[] = targets.map((p) => ({
+      id: p.id,
+      gps: { ...clip },
+      direction: p.direction,
+    }));
     setPhotos((prev) =>
-      prev.map((p) =>
-        selectedIds.has(p.id) ? { ...p, gps: clip, dirty: true } : p,
-      ),
+      prev.map((p) => {
+        if (!selectedIds.has(p.id)) return p;
+        const next = { ...p, gps: { ...clip } };
+        return { ...next, dirty: computeDirty(next) };
+      }),
     );
-    return n;
-  }, [gpsClipboard, selectedIds]);
+    recordMutation(before, after);
+    return targets.length;
+  }, [gpsClipboard, recordMutation, selectedIds]);
 
   const saveDirtyGps = useCallback(
     async (preserveMtime = true) => {
-      const targets = photos.filter(
-        (p) => p.dirty && (p.gps != null || p.fileHadGps),
-      );
+      const targets = photos.filter((p) => p.dirty);
       if (!targets.length) return;
 
       setSaveProgress({
@@ -285,12 +573,21 @@ export function usePhotos() {
       }
 
       const okPaths = new Set(allResults.filter((r) => r.ok).map((r) => r.path));
+      // Disk truth = exactly what was written (not whatever the session holds now).
+      const written = new Map(
+        targets.map((t) => [
+          t.path,
+          { gps: t.gps ? { ...t.gps } : null, direction: t.gps ? t.direction : null },
+        ]),
+      );
       setPhotos((prev) =>
-        prev.map((p) =>
-          okPaths.has(p.path)
-            ? { ...p, dirty: false, fileHadGps: !!p.gps }
-            : p,
-        ),
+        prev.map((p) => {
+          if (!okPaths.has(p.path)) return p;
+          const w = written.get(p.path);
+          if (!w) return p;
+          const next = { ...p, diskGps: w.gps, diskDirection: w.direction };
+          return { ...next, dirty: computeDirty(next) };
+        }),
       );
       setSaveProgress({
         total: targets.length,
@@ -331,5 +628,9 @@ export function usePhotos() {
     copyGpsFromSelection,
     pasteGpsToSelection,
     saveDirtyGps,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
   };
 }

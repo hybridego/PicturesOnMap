@@ -26,6 +26,7 @@ type Props = {
   selectedIds: Set<string>;
   baseMap: BaseMapMode;
   flyToRequest: { gps: GpsPoint; nonce: number } | null;
+  fitRequest?: { points: GpsPoint[]; nonce: number } | null;
   placing: boolean;
   showBreadcrumb: boolean;
   gpxLine?: GpsPoint[] | null;
@@ -99,6 +100,7 @@ export function MapViewFallback({
   selectedIds,
   baseMap,
   flyToRequest,
+  fitRequest,
   placing,
   showBreadcrumb,
   gpxLine,
@@ -461,6 +463,32 @@ export function MapViewFallback({
       map.setView(target, zoom, { animate: true });
     }
   }, [flyToRequest]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !fitRequest || fitRequest.points.length === 0) return;
+    map.invalidateSize();
+    if (fitRequest.points.length === 1) {
+      const pt = fitRequest.points[0];
+      const target = L.latLng(pt.lat, pt.lon);
+      try {
+        map.flyTo(target, 15, { duration: 0.9, easeLinearity: 0.25 });
+      } catch {
+        map.setView(target, 15);
+      }
+    } else {
+      const bounds = L.latLngBounds(
+        fitRequest.points.map((p) => [p.lat, p.lon] as [number, number]),
+      );
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, {
+          paddingTopLeft: [60, 60],
+          paddingBottomRight: [60, 170],
+          maxZoom: 16,
+        });
+      }
+    }
+  }, [fitRequest]);
 
   useEffect(() => {
     const el = containerRef.current;

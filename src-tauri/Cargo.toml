@@ -22,11 +22,9 @@ serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 walkdir = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gpx = "0.10"
 time = "0.3"
-thiserror = "2"
 sha2 = "0.10"
 hex = "0.4"
 rayon = "1.10"

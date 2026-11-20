@@ -2596,7 +2596,6 @@ dependencies = [
 name = "pictures-on-map"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "chrono",
  "gpx",
  "hex",
@@ -2610,7 +2609,6 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
  "tauri-plugin-opener",
- "thiserror 2.0.21",
  "time",
  "uuid",
  "walkdir",

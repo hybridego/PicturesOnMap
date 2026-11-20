@@ -312,20 +312,6 @@ pub fn match_photos(
             }
 
             // Inside track range [first_t, last_t]
-            if timed.len() == 1 {
-                // Single timed point and target == its time (range checks above).
-                return MatchSuggestion {
-                    photo_id: req.photo_id.clone(),
-                    gps: Some(GpsPoint {
-                        lat: timed[0].lat,
-                        lon: timed[0].lon,
-                    }),
-                    matched: true,
-                    message: None,
-                    method: Some("nearest".into()),
-                    delta_seconds: Some(0),
-                };
-            }
             let idx = timed.partition_point(|p| p.time_unix.unwrap() <= target_utc);
             let (i, j) = if idx >= timed.len() {
                 (timed.len() - 2, timed.len() - 1)

@@ -27,9 +27,10 @@ pub struct ExifMeta {
 }
 
 /// GUI apps launched from Finder don't inherit the shell PATH, so probe common install dirs too.
-pub fn exiftool_bin() -> Option<&'static Path> {
-    static BIN: OnceLock<Option<PathBuf>> = OnceLock::new();
-    BIN.get_or_init(|| {
+/// Caches `(binary_path, version)` so `exiftool -ver` is only spawned once per process.
+fn exiftool_info() -> Option<&'static (PathBuf, String)> {
+    static INFO: OnceLock<Option<(PathBuf, String)>> = OnceLock::new();
+    INFO.get_or_init(|| {
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Ok(custom) = std::env::var("EXIFTOOL_PATH") {
             candidates.push(PathBuf::from(custom));
@@ -49,16 +50,25 @@ pub fn exiftool_bin() -> Option<&'static Path> {
         ] {
             candidates.push(PathBuf::from(p));
         }
-        candidates.into_iter().find(|bin| {
-            base_command(bin)
+        candidates.into_iter().find_map(|bin| {
+            let out = base_command(&bin)
                 .arg("-ver")
                 .stdin(Stdio::null())
                 .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false)
+                .ok()?;
+            if out.status.success() {
+                let ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                Some((bin, ver))
+            } else {
+                None
+            }
         })
     })
-    .as_deref()
+    .as_ref()
+}
+
+pub fn exiftool_bin() -> Option<&'static Path> {
+    exiftool_info().map(|(bin, _)| bin.as_path())
 }
 
 fn base_command(bin: &Path) -> Command {
@@ -74,13 +84,11 @@ fn base_command(bin: &Path) -> Command {
 }
 
 pub fn exiftool_available() -> bool {
-    exiftool_bin().is_some()
+    exiftool_info().is_some()
 }
 
 pub fn exiftool_version() -> Option<String> {
-    let bin = exiftool_bin()?;
-    let out = base_command(bin).arg("-ver").output().ok()?;
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    exiftool_info().map(|(_, ver)| ver.clone())
 }
 
 /// Run exiftool with an argfile fed through stdin (`-@ -`): no command-line length limits, UTF-8 paths.
@@ -598,5 +606,18 @@ mod tests {
         assert!(meta_after.gps.is_none(), "gps must be None after Clear");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_exiftool_info_cache_consistency() {
+        let avail = exiftool_available();
+        let bin = exiftool_bin();
+        let ver = exiftool_version();
+        assert_eq!(avail, bin.is_some());
+        assert_eq!(avail, ver.is_some());
+        if let Some(v) = &ver {
+            assert!(!v.is_empty(), "cached exiftool version must be non-empty");
+            assert_eq!(exiftool_version().as_deref(), Some(v.as_str()));
+        }
     }
 }

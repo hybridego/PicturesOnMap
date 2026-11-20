@@ -1,4 +1,4 @@
-import { parseWallClock, photoUtcSeconds } from "./time";
+import { parseOffsetMinutes, parseWallClock } from "./time";
 import type { AbsorbProposal, GpsPoint, Photo } from "./types";
 
 function lerp(a: number, b: number, u: number) {
@@ -30,6 +30,18 @@ type TimedDonor = {
   gps: GpsPoint;
 };
 
+/** First index in sorted `donors` with `donors[i].t >= targetTime`. */
+function lowerBound(donors: TimedDonor[], targetTime: number): number {
+  let lo = 0;
+  let hi = donors.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (donors[mid].t < targetTime) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 function matchTarget(
   target: Photo,
   targetTime: number,
@@ -38,18 +50,28 @@ function matchTarget(
 ): AbsorbProposal | null {
   if (donors.length === 0) return null;
 
-  let prev = -1;
-  let next = -1;
-  for (let i = 0; i < donors.length; i++) {
-    if (donors[i].t <= targetTime) prev = i;
-    if (donors[i].t >= targetTime && next < 0) next = i;
+  const next = lowerBound(donors, targetTime);
+
+  // Exact timestamp hit: copy directly from the matching donor (Δ 0초).
+  if (next < donors.length && donors[next].t === targetTime) {
+    const d = donors[next];
+    return {
+      photoId: target.id,
+      photoName: target.name,
+      takenAt: target.takenAt,
+      gps: { ...d.gps },
+      mode: "nearest",
+      message: `${d.photo.name}에서 복사 (Δ ${formatGap(0)})`,
+      donorIds: [d.photo.id],
+    };
   }
 
-  // Prefer linear interpolate when between two donors inside the window
+  const prev = next - 1;
+
+  // Prefer linear interpolate when strictly bracketed by two donors inside the window.
   if (
     prev >= 0 &&
-    next >= 0 &&
-    prev !== next &&
+    next < donors.length &&
     targetTime - donors[prev].t <= windowSec &&
     donors[next].t - targetTime <= windowSec
   ) {
@@ -62,19 +84,23 @@ function matchTarget(
       takenAt: target.takenAt,
       gps,
       mode: "interpolate",
-      message: `${a.photo.name}↔${b.photo.name} 사이 보간 (${formatGap(targetTime - a.t)} / ${formatGap(donors[next].t - targetTime)})`,
+      message: `${a.photo.name}↔${b.photo.name} 사이 보간 (${formatGap(targetTime - a.t)} / ${formatGap(b.t - targetTime)})`,
       donorIds: [a.photo.id, b.photo.id],
     };
   }
 
-  // Nearest donor within window
+  // Nearest donor within window (only `prev` and `next` can be closest in sorted `donors`).
   let bestIdx = -1;
   let bestDist = Infinity;
-  for (let i = 0; i < donors.length; i++) {
-    const dist = Math.abs(donors[i].t - targetTime);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestIdx = i;
+  if (prev >= 0) {
+    bestIdx = prev;
+    bestDist = targetTime - donors[prev].t;
+  }
+  if (next < donors.length) {
+    const distNext = donors[next].t - targetTime;
+    if (distNext < bestDist) {
+      bestIdx = next;
+      bestDist = distNext;
     }
   }
   if (bestIdx >= 0 && bestDist <= windowSec) {
@@ -108,33 +134,39 @@ export function proposeTimeAbsorb(
 ): AbsorbProposal[] {
   const windowSec = Math.max(30, windowMinutes * 60);
 
-  const donorsWall: TimedDonor[] = photos
-    .filter((p) => p.gps && parseWallClock(p.takenAt) != null)
-    .map((p) => ({
-      photo: p,
-      t: parseWallClock(p.takenAt)!,
-      gps: p.gps!,
-    }))
-    .sort((a, b) => a.t - b.t);
+  const donorsWall: TimedDonor[] = [];
+  const donorsUtc: TimedDonor[] = [];
+  const targets: Array<{ photo: Photo; wall: number }> = [];
 
-  const donorsUtc: TimedDonor[] = photos
-    .filter((p) => p.gps && p.takenOffset && photoUtcSeconds(p, 0) != null)
-    .map((p) => ({
-      photo: p,
-      t: photoUtcSeconds(p, 0)!,
-      gps: p.gps!,
-    }))
-    .sort((a, b) => a.t - b.t);
+  for (const p of photos) {
+    const wall = parseWallClock(p.takenAt);
+    if (wall === null) continue;
+    if (p.gps) {
+      donorsWall.push({ photo: p, t: wall, gps: p.gps });
+      if (p.takenOffset) {
+        const offsetMin = parseOffsetMinutes(p.takenOffset) ?? 0;
+        donorsUtc.push({
+          photo: p,
+          t: wall - offsetMin * 60,
+          gps: p.gps,
+        });
+      }
+    } else {
+      targets.push({ photo: p, wall });
+    }
+  }
 
-  if (donorsWall.length === 0) return [];
+  if (donorsWall.length === 0 || targets.length === 0) return [];
 
-  const targets = photos.filter((p) => !p.gps && parseWallClock(p.takenAt) != null);
+  donorsWall.sort((a, b) => a.t - b.t);
+  donorsUtc.sort((a, b) => a.t - b.t);
+
   const out: AbsorbProposal[] = [];
 
-  for (const target of targets) {
-    const targetHasOffset = !!target.takenOffset;
-    if (targetHasOffset && donorsUtc.length > 0) {
-      const targetUtc = photoUtcSeconds(target, 0)! + clockShiftSeconds;
+  for (const { photo: target, wall } of targets) {
+    if (target.takenOffset && donorsUtc.length > 0) {
+      const offsetMin = parseOffsetMinutes(target.takenOffset) ?? 0;
+      const targetUtc = wall - offsetMin * 60 + clockShiftSeconds;
       const proposal = matchTarget(target, targetUtc, donorsUtc, windowSec);
       if (proposal) {
         out.push(proposal);
@@ -142,7 +174,7 @@ export function proposeTimeAbsorb(
       }
     }
 
-    const targetWall = parseWallClock(target.takenAt)! + clockShiftSeconds;
+    const targetWall = wall + clockShiftSeconds;
     const proposal = matchTarget(target, targetWall, donorsWall, windowSec);
     if (proposal) {
       out.push(proposal);
@@ -154,12 +186,14 @@ export function proposeTimeAbsorb(
 
 /** Ordered GPS trail for breadcrumb (by DateTimeOriginal). */
 export function breadcrumbCoords(photos: Photo[]): GpsPoint[] {
-  return photos
-    .filter((p) => p.gps && parseWallClock(p.takenAt) != null)
-    .map((p) => ({
-      gps: p.gps!,
-      t: parseWallClock(p.takenAt)!,
-    }))
-    .sort((a, b) => a.t - b.t)
-    .map((x) => x.gps);
+  const timed: Array<{ gps: GpsPoint; t: number }> = [];
+  for (const p of photos) {
+    if (!p.gps) continue;
+    const t = parseWallClock(p.takenAt);
+    if (t !== null) {
+      timed.push({ gps: p.gps, t });
+    }
+  }
+  timed.sort((a, b) => a.t - b.t);
+  return timed.map((x) => x.gps);
 }

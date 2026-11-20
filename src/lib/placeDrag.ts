@@ -1,23 +1,5 @@
 /** Pointer-based place-drag session (WKWebView-safe; HTML5 DnD often fails on macOS Tauri). */
 
-/** Prefer text/plain — WKWebView/Safari often blanks custom MIME getData(). */
-export const POM_PHOTO_DRAG_MIME = "application/x-pom-photos";
-
-export function readPhotoDragIds(dt: DataTransfer): string[] | null {
-  const raw =
-    dt.getData(POM_PHOTO_DRAG_MIME) ||
-    dt.getData("text/plain") ||
-    dt.getData("Text");
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return null;
-    return parsed.map(String).filter(Boolean);
-  } catch {
-    return null;
-  }
-}
-
 export type PlaceDragSession = {
   ids: string[];
   thumbUrl?: string;

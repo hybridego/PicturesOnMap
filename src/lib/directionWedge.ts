@@ -2,6 +2,19 @@ import type { GpsPoint } from "./types";
 
 /** Approx meters → degrees helpers for small FOV wedges. */
 const M_PER_DEG_LAT = 111_320;
+const EARTH_CIRCUMFERENCE_M = 40_075_016.686;
+const DEFAULT_WEDGE_PX = 70;
+
+/** Convert a screen pixel length (~70 px) into ground meters at Leaflet zoom & latitude. */
+export function wedgeRangeMeters(
+  lat: number,
+  zoom: number,
+  px = DEFAULT_WEDGE_PX,
+): number {
+  const cosLat = Math.max(0.01, Math.cos((lat * Math.PI) / 180));
+  const metersPerPx = (EARTH_CIRCUMFERENCE_M * cosLat) / Math.pow(2, zoom + 8);
+  return Math.max(5, px * metersPerPx);
+}
 
 export function bearingBetween(from: GpsPoint, to: GpsPoint): number {
   const φ1 = (from.lat * Math.PI) / 180;

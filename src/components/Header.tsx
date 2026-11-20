@@ -1,8 +1,7 @@
-import type { AppSettings, BaseMapMode } from "../lib/types";
+import { memo } from "react";
+import type { AppSettings } from "../lib/types";
 
 type Props = {
-  baseMap: BaseMapMode;
-  onBaseMapChange: (mode: BaseMapMode) => void;
   dirtyCount: number;
   onSave: () => void;
   saving: boolean;
@@ -10,6 +9,7 @@ type Props = {
   onOpenFolder: () => void;
   onOpenGpx: () => void;
   onOpenAbsorb: () => void;
+  gpxActive?: boolean;
   settings: AppSettings;
   onSettingsChange: (patch: Partial<AppSettings>) => void;
   searchSlot: React.ReactNode;
@@ -20,9 +20,7 @@ type Props = {
   onOpenShortcutHelp?: () => void;
 };
 
-export function Header({
-  baseMap,
-  onBaseMapChange,
+export const Header = memo(function Header({
   dirtyCount,
   onSave,
   saving,
@@ -30,6 +28,7 @@ export function Header({
   onOpenFolder,
   onOpenGpx,
   onOpenAbsorb,
+  gpxActive = false,
   settings,
   onSettingsChange,
   searchSlot,
@@ -39,35 +38,44 @@ export function Header({
   onRedo,
   onOpenShortcutHelp,
 }: Props) {
+  const canSave = dirtyCount > 0 && !saving;
+
   return (
-    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-4 px-5 pt-4">
-      <div className="pointer-events-auto pom-fade-up flex items-center gap-3">
-        <div>
-          <h1 className="text-[1.35rem] font-semibold tracking-tight text-[var(--pom-ink)]">
-            PicturesOnMap
-          </h1>
-          <p className="text-xs text-[var(--pom-muted)]">
-            사진을 지도에 놓고 GPS만 심는 도구
-          </p>
-        </div>
+    <header
+      data-testid="pom-header"
+      className="pointer-events-auto relative z-30 flex min-h-[42px] shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-[var(--pom-seam)] bg-[var(--pom-surface-elev)] px-2.5 py-1.5 shadow-[inset_0_1px_0_var(--pom-line-subtle)] lg:px-3"
+    >
+      {/* Lightroom Classic Identity Plate + Module Indicator */}
+      <div
+        data-testid="pom-brand"
+        className="flex shrink-0 items-center gap-2 pr-0.5 select-none"
+      >
+        <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[4px] border border-[var(--pom-accent)]/45 bg-[var(--pom-accent-soft)] text-[var(--pom-accent-strong)]">
+          <PinIcon />
+        </span>
+        <h1 className="whitespace-nowrap text-[13px] font-semibold leading-none tracking-[-0.015em] text-[var(--pom-ink-strong)]">
+          PicturesOnMap
+        </h1>
+        <span className="hidden items-center gap-1.5 border-l border-[var(--pom-line)] pl-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--pom-map-accent-bright)] xl:inline-flex">
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-[var(--pom-map-accent)]"
+            aria-hidden
+          />
+          MAP
+        </span>
       </div>
 
-      <div
-        className="pointer-events-auto pom-fade-up flex flex-1 justify-center px-2"
-        style={{ animationDelay: "60ms" }}
-      >
-        {searchSlot}
-      </div>
+      {/* Recessed dark Lightroom Address Search */}
+      <div className="min-w-[136px] flex-1 max-w-[260px]">{searchSlot}</div>
 
-      <div
-        className="pointer-events-auto pom-fade-up flex flex-wrap items-center justify-end gap-2"
-        style={{ animationDelay: "120ms" }}
-      >
-        <div className="flex overflow-hidden rounded-full border border-[var(--pom-line)] bg-white/90 shadow-[var(--pom-shadow)] backdrop-blur">
+      {/* Right-aligned compact desktop toolbars */}
+      <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5 lg:flex-nowrap lg:gap-2">
+        {/* Import & Geotag tools */}
+        <div className="flex h-[28px] items-stretch overflow-hidden rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] divide-x divide-[var(--pom-seam)]">
           <button
             type="button"
             onClick={onOpenFiles}
-            className="px-3 py-2 text-sm text-[var(--pom-ink)] hover:bg-[var(--pom-accent-soft)]"
+            className="whitespace-nowrap px-2 text-[12px] font-medium text-[var(--pom-ink)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)] lg:px-2.5"
             title="파일 열기"
           >
             열기
@@ -75,7 +83,7 @@ export function Header({
           <button
             type="button"
             onClick={onOpenFolder}
-            className="border-l border-[var(--pom-line)] px-3 py-2 text-sm text-[var(--pom-ink)] hover:bg-[var(--pom-accent-soft)]"
+            className="whitespace-nowrap px-2 text-[12px] font-medium text-[var(--pom-ink)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)] lg:px-2.5"
             title="폴더 열기"
           >
             폴더
@@ -83,7 +91,7 @@ export function Header({
           <button
             type="button"
             onClick={onOpenAbsorb}
-            className="border-l border-[var(--pom-line)] px-3 py-2 text-sm text-[var(--pom-muted)] hover:bg-[var(--pom-accent-soft)] hover:text-[var(--pom-ink)]"
+            className="whitespace-nowrap px-2 text-[12px] text-[var(--pom-muted)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)] lg:px-2.5"
             title="스마트폰 GPS를 카메라 사진에 흡수"
           >
             위치흡수
@@ -91,82 +99,51 @@ export function Header({
           <button
             type="button"
             onClick={onOpenGpx}
-            className="border-l border-[var(--pom-line)] px-3 py-2 text-sm text-[var(--pom-muted)] hover:bg-[var(--pom-accent-soft)] hover:text-[var(--pom-ink)]"
+            aria-pressed={gpxActive}
+            className={`whitespace-nowrap px-2 text-[12px] transition lg:px-2.5 ${
+              gpxActive
+                ? "bg-[var(--pom-accent-soft)] font-medium text-[var(--pom-accent-strong)]"
+                : "text-[var(--pom-muted)] hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)]"
+            }`}
             title="GPX 트랙 맞추기"
           >
             GPX
           </button>
         </div>
 
-        <div className="flex rounded-full border border-[var(--pom-line)] bg-white/90 p-1 shadow-[var(--pom-shadow)] backdrop-blur">
-          {(
-            [
-              ["map", "지도"],
-              ["satellite", "위성"],
-            ] as const
-          ).map(([mode, label]) => {
-            const active = baseMap === mode;
-            return (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => onBaseMapChange(mode)}
-                className={`rounded-full px-3.5 py-1.5 text-sm transition ${
-                  active
-                    ? "bg-[var(--pom-accent)] text-white"
-                    : "text-[var(--pom-ink)] hover:bg-[var(--pom-accent-soft)]"
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        <label
-          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-2 text-xs shadow-[var(--pom-shadow)] backdrop-blur ${
-            settings.showBreadcrumb
-              ? "border-[var(--pom-accent)] bg-[var(--pom-accent-soft)] text-[var(--pom-accent-strong)]"
-              : "border-[var(--pom-line)] bg-white/90 text-[var(--pom-muted)]"
-          }`}
-          title="촬영 시각 순으로 핀을 점선으로 연결"
-        >
-          <input
-            type="checkbox"
-            className="sr-only"
-            checked={settings.showBreadcrumb}
-            onChange={(e) =>
-              onSettingsChange({ showBreadcrumb: e.target.checked })
-            }
-          />
-          경로
-        </label>
-
-        <label
-          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-2 text-xs shadow-[var(--pom-shadow)] backdrop-blur ${
+        {/* Preserve file mtime switch */}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.preserveMtime}
+          onClick={() =>
+            onSettingsChange({ preserveMtime: !settings.preserveMtime })
+          }
+          className={`inline-flex h-[28px] items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2 text-[11.5px] transition lg:px-2.5 ${
             settings.preserveMtime
-              ? "border-[var(--pom-accent)] bg-[var(--pom-accent-soft)] text-[var(--pom-accent-strong)]"
-              : "border-[var(--pom-line)] bg-white/90 text-[var(--pom-muted)]"
+              ? "border-[var(--pom-line)] bg-[var(--pom-control)] font-medium text-[var(--pom-ink)] hover:bg-[var(--pom-control-hover)]"
+              : "border-[var(--pom-line)]/70 bg-transparent text-[var(--pom-subtle)] hover:bg-[var(--pom-control)] hover:text-[var(--pom-muted)]"
           }`}
           title="ExifTool -P: 저장 시 원본 파일 수정 시각 보존 (클라우드/NAS 정렬)"
         >
-          <input
-            type="checkbox"
-            className="sr-only"
-            checked={settings.preserveMtime}
-            onChange={(e) =>
-              onSettingsChange({ preserveMtime: e.target.checked })
-            }
+          <span
+            className={`h-1.5 w-1.5 rounded-full transition ${
+              settings.preserveMtime
+                ? "bg-[var(--pom-success)]"
+                : "bg-[#55555e]"
+            }`}
+            aria-hidden
           />
           mtime 보존
-        </label>
+        </button>
 
-        <div className="flex items-center gap-0.5 rounded-full border border-[var(--pom-line)] bg-white/90 p-1 shadow-[var(--pom-shadow)] backdrop-blur">
+        {/* Undo / Redo / Shortcut Help */}
+        <div className="flex h-[28px] items-stretch overflow-hidden rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] divide-x divide-[var(--pom-seam)]">
           <button
             type="button"
             onClick={onUndo}
             disabled={!canUndo}
-            className="grid h-7 w-7 place-items-center rounded-full text-[var(--pom-ink)] transition hover:bg-[var(--pom-accent-soft)] disabled:cursor-not-allowed disabled:opacity-30"
+            className="grid w-[26px] place-items-center text-[var(--pom-ink)] transition enabled:hover:bg-[var(--pom-control-hover)] enabled:hover:text-[var(--pom-ink-strong)] disabled:cursor-not-allowed disabled:opacity-30 lg:w-[28px]"
             title="실행 취소 (⌘Z)"
             aria-label="실행 취소"
           >
@@ -176,7 +153,7 @@ export function Header({
             type="button"
             onClick={onRedo}
             disabled={!canRedo}
-            className="grid h-7 w-7 place-items-center rounded-full text-[var(--pom-ink)] transition hover:bg-[var(--pom-accent-soft)] disabled:cursor-not-allowed disabled:opacity-30"
+            className="grid w-[26px] place-items-center text-[var(--pom-ink)] transition enabled:hover:bg-[var(--pom-control-hover)] enabled:hover:text-[var(--pom-ink-strong)] disabled:cursor-not-allowed disabled:opacity-30 lg:w-[28px]"
             title="다시 실행 (⇧⌘Z)"
             aria-label="다시 실행"
           >
@@ -185,7 +162,7 @@ export function Header({
           <button
             type="button"
             onClick={onOpenShortcutHelp}
-            className="grid h-7 w-7 place-items-center rounded-full text-xs font-bold text-[var(--pom-muted)] transition hover:bg-[var(--pom-accent-soft)] hover:text-[var(--pom-ink)]"
+            className="grid w-[26px] place-items-center text-[12px] font-semibold text-[var(--pom-muted)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)] lg:w-[28px]"
             title="단축키 안내 (?)"
             aria-label="단축키 안내"
           >
@@ -193,15 +170,31 @@ export function Header({
           </button>
         </div>
 
+        {/* Primary CTA — Adobe Spectrum Blue */}
         <button
           type="button"
           onClick={onSave}
-          disabled={dirtyCount === 0 || saving}
-          className="inline-flex items-center gap-2 rounded-full border border-[var(--pom-line)] bg-white px-4 py-2 text-sm font-medium text-[var(--pom-ink)] shadow-[var(--pom-shadow)] transition enabled:hover:border-[var(--pom-accent)] enabled:hover:bg-[var(--pom-accent-soft)] disabled:cursor-not-allowed disabled:opacity-45"
+          disabled={!canSave}
+          className={`inline-flex h-[28px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2.5 text-[12px] font-semibold transition lg:px-3 ${
+            canSave
+              ? "border-[#4b9cf5]/50 bg-[var(--pom-accent)] text-white shadow-[0_1px_2px_rgba(0,0,0,0.4)] hover:bg-[var(--pom-accent-strong)] active:bg-[var(--pom-accent-pressed)]"
+              : "cursor-not-allowed border-[var(--pom-line)] bg-[var(--pom-surface)] text-[var(--pom-subtle)] opacity-60"
+          }`}
+          title={
+            canSave
+              ? `변경된 ${dirtyCount}장 파일에 저장 (⌘S)`
+              : "저장할 위치 변경이 없습니다"
+          }
         >
           <span>GPS 저장</span>
           {dirtyCount > 0 && (
-            <span className="rounded-full bg-[var(--pom-accent)] px-2 py-0.5 text-[11px] font-semibold text-white">
+            <span
+              className={`rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums leading-none ${
+                canSave
+                  ? "bg-black/28 text-white"
+                  : "bg-[var(--pom-control)] text-[var(--pom-muted)]"
+              }`}
+            >
               {dirtyCount}
             </span>
           )}
@@ -210,11 +203,21 @@ export function Header({
       </div>
     </header>
   );
-}
+});
 
 function UndoIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
       <path d="M9 14 4 9l5-5" />
       <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11" />
     </svg>
@@ -223,7 +226,17 @@ function UndoIcon() {
 
 function RedoIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
       <path d="m15 14 5-5-5-5" />
       <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13" />
     </svg>
@@ -232,13 +245,13 @@ function RedoIcon() {
 
 function PinIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden>
       <path
         d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"
-        stroke="var(--pom-accent)"
+        stroke="currentColor"
         strokeWidth="2"
       />
-      <circle cx="12" cy="10" r="2.5" fill="var(--pom-accent)" />
+      <circle cx="12" cy="10" r="2.5" fill="currentColor" />
     </svg>
   );
 }

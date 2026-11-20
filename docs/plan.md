@@ -39,7 +39,7 @@
 ```
 
 - 첫 화면 = **지도 전면** + **하단 필름스트립**. 크롬은 얇게.
-- 다중 선택 → 클릭/드래그 한 번 = 동일 GPS.
+- 다중 선택 → **필름→지도 포인터 드래그**로 일괄 배치/재배치, **지도 클릭**은 미배치 사진만 일괄 배치. **핀 드래그=이동**, **`⌥/Alt + 핀 드래그`=촬영 방향**.
 - 저장은 명시적. **파일 mtime 보존 기본 ON** (클라우드/NAS 정렬).
 
 디자인: 라이트·에어리, 쿨 틸 액센트, 한국어 라벨. 목업 `media/ui-mockup-*.png`.
@@ -80,12 +80,13 @@
 - 폴더 내 **GPS 폰샷 + GPS 없는 카메라샷** → `DateTimeOriginal` 스캔.
 - 기본 **±5분** 창에서 가장 가까운 폰 GPS 제안, 또는 **두 폰 포인트 사이 선형 보간**.
 - **확인 다이얼로그** 후 세션 적용 → 기존 “GPS 저장”으로 디스크 기록.
-- 핀 드래그로 **GPSImgDirection** + FOV 쐐기 프리뷰 → EXIF 쓰기.
+- `⌥/Alt + 핀 드래그`로 **GPSImgDirection** + 줌 비례 컴팩트 FOV 쐐기 프리뷰(선택 시 표시) → EXIF 쓰기. (일반 핀 드래그는 배치된 핀 위치 이동)
 
 ### P0 — 빈 지도 (macOS)
 - WKWebView에서 MapLibre 벡터가 회색만 남김 → **macOS Tauri는 Leaflet DOM 타일 기본**.
 - MapLibre는 인라인 OSM/Esri 래스터 + 스타일 실패 시 Leaflet 폴백 (CARTO 미사용).
 - CSP·`devUrl` 127.0.0.1 정렬. 상세: `internal/blank-map-fix.md`.
+- 브라우저 회귀 테스트: `/?map=leaflet` + `npm run test:e2e` (Playwright WebKit·Chromium).
 
 ---
 

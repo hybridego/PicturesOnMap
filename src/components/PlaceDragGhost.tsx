@@ -4,8 +4,15 @@ import {
   subscribePlaceDrag,
   type PlaceDragSession,
 } from "../lib/placeDrag";
+import {
+  PIN_RING_SELECTED,
+  SINGLE_PIN_HEIGHT,
+  SINGLE_PIN_TIP_PATH,
+  SINGLE_PIN_WIDTH,
+  safeThumbUrl,
+} from "../lib/pinMarkup";
 
-/** Floating thumb while pointer-dragging from filmstrip → map. */
+/** Floating pointed teardrop pin while pointer-dragging from filmstrip → map. */
 export function PlaceDragGhost() {
   const [session, setSession] = useState<PlaceDragSession | null>(() =>
     getPlaceDrag(),
@@ -16,42 +23,66 @@ export function PlaceDragGhost() {
     () =>
       subscribePlaceDrag(() => {
         setSession(getPlaceDrag());
-        setImgError(false);
       }),
     [],
   );
 
+  useEffect(() => {
+    setImgError(false);
+  }, [session?.thumbUrl]);
+
   if (!session) return null;
 
+  const validThumb = safeThumbUrl(session.thumbUrl);
   const fallbackLabel =
     session.ids.length > 1
       ? String(session.ids.length)
-      : (session.format?.toUpperCase() ?? "HEIC");
+      : (session.format?.toUpperCase() ?? "IMG");
 
   return (
     <div
-      className="pom-place-drag-ghost pointer-events-none fixed z-[100] -translate-x-1/2 -translate-y-1/2"
-      style={{ left: session.x, top: session.y }}
+      className="pom-place-drag-ghost pointer-events-none fixed z-[100]"
+      style={{
+        left: session.x,
+        top: session.y,
+        width: SINGLE_PIN_WIDTH,
+        height: SINGLE_PIN_HEIGHT,
+        transform: "translate(-50%, -100%)",
+      }}
       aria-hidden
     >
-      <div className="relative h-16 w-16 overflow-hidden rounded-full border-[3px] border-white shadow-[0_12px_28px_rgba(26,35,48,0.28)] ring-2 ring-[var(--pom-accent)]">
-        {session.thumbUrl && !imgError ? (
-          <img
-            src={session.thumbUrl}
-            alt=""
-            className="h-full w-full object-cover"
-            draggable={false}
-            onError={() => setImgError(true)}
-          />
-        ) : (
-          <div className="grid h-full w-full place-items-center bg-[var(--pom-accent-soft)] text-xs font-semibold text-[var(--pom-accent-strong)]">
-            {fallbackLabel}
-          </div>
-        )}
+      <div className="pom-pin-shell pom-pin-selected">
+        <svg
+          className="pom-pin-tip"
+          data-pom-tip="true"
+          width="28"
+          height="22"
+          viewBox="0 0 28 22"
+          aria-hidden="true"
+        >
+          <path d={SINGLE_PIN_TIP_PATH} fill={PIN_RING_SELECTED} />
+        </svg>
+        <div
+          className="pom-pin-head"
+          style={{
+            borderColor: PIN_RING_SELECTED,
+            background: PIN_RING_SELECTED,
+          }}
+        >
+          {validThumb && !imgError ? (
+            <img
+              src={validThumb}
+              alt=""
+              className="pom-pin-img"
+              draggable={false}
+              onError={() => setImgError(true)}
+            />
+          ) : (
+            <div className="pom-pin-fallback">{fallbackLabel}</div>
+          )}
+        </div>
         {session.ids.length > 1 && (
-          <span className="absolute -right-1 -top-1 grid min-w-[20px] place-items-center rounded-full bg-[var(--pom-accent)] px-1.5 py-0.5 text-[10px] font-bold text-white ring-2 ring-white">
-            {session.ids.length}
-          </span>
+          <span className="pom-ghost-badge">{session.ids.length}</span>
         )}
       </div>
     </div>

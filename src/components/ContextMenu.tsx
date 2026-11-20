@@ -70,14 +70,14 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   return (
     <div
       ref={menuRef}
-      className="pom-fade-up fixed z-50 min-w-[190px] overflow-hidden rounded-2xl border border-[var(--pom-line)] bg-white/95 py-1 text-xs shadow-[var(--pom-shadow)] backdrop-blur-md"
+      className="pom-pop-in fixed z-50 min-w-[196px] overflow-hidden rounded-[6px] border border-[#45454c] bg-[#28282c]/96 py-1 text-xs text-[#e4e4e7] shadow-2xl"
       style={{ left: coords.left, top: coords.top }}
       role="menu"
     >
       {items.map((item, idx) => (
-        <div key={idx}>
+        <div key={idx} className="px-1">
           {item.dividerBefore && (
-            <div className="my-1 border-t border-[var(--pom-line)]" />
+            <div className="mx-1.5 my-1 border-t border-[#3a3a3f]" />
           )}
           <button
             type="button"
@@ -86,15 +86,15 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
               item.onClick();
               onClose();
             }}
-            className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium transition ${
+            className={`group flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-[12px] font-medium transition ${
               item.danger
-                ? "text-[var(--pom-danger)] hover:bg-red-50 hover:text-red-700"
-                : "text-[var(--pom-ink)] hover:bg-[var(--pom-accent-soft)] hover:text-[var(--pom-accent-strong)]"
+                ? "text-[#f0756e] hover:bg-[#e5534b] hover:text-white"
+                : "text-[#e4e4e7] hover:bg-[#2680eb] hover:text-white"
             }`}
           >
             <span>{item.label}</span>
             {item.shortcut && (
-              <span className="ml-3 font-mono text-[10px] text-[var(--pom-muted)]">
+              <span className="ml-4 font-mono text-[10.5px] text-[#9c9ca4] group-hover:text-white/85">
                 {item.shortcut}
               </span>
             )}

@@ -1,6 +1,11 @@
 import type { AppSettings } from "./types";
 
 const KEY = "pom.settings.v1";
+const FILMSTRIP_HEIGHT_KEY = "pom.filmstripThumbHeight.v1";
+
+export const MIN_FILMSTRIP_THUMB_HEIGHT = 52;
+export const DEFAULT_FILMSTRIP_THUMB_HEIGHT = 88;
+export const MAX_FILMSTRIP_THUMB_HEIGHT = 168;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   preserveMtime: true,
@@ -30,4 +35,33 @@ export function loadSettings(): AppSettings {
 
 export function saveSettings(settings: AppSettings) {
   localStorage.setItem(KEY, JSON.stringify(settings));
+}
+
+function clampFilmstripThumbHeight(height: number): number {
+  if (!Number.isFinite(height)) return DEFAULT_FILMSTRIP_THUMB_HEIGHT;
+  return Math.min(
+    MAX_FILMSTRIP_THUMB_HEIGHT,
+    Math.max(MIN_FILMSTRIP_THUMB_HEIGHT, Math.round(height)),
+  );
+}
+
+export function loadFilmstripThumbHeight(): number {
+  try {
+    const raw = localStorage.getItem(FILMSTRIP_HEIGHT_KEY);
+    if (raw === null || raw.trim() === "") {
+      return DEFAULT_FILMSTRIP_THUMB_HEIGHT;
+    }
+    return clampFilmstripThumbHeight(Number(raw));
+  } catch {
+    return DEFAULT_FILMSTRIP_THUMB_HEIGHT;
+  }
+}
+
+export function saveFilmstripThumbHeight(height: number): void {
+  try {
+    const clamped = clampFilmstripThumbHeight(height);
+    localStorage.setItem(FILMSTRIP_HEIGHT_KEY, String(clamped));
+  } catch {
+    /* ignore storage errors */
+  }
 }

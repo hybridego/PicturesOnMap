@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl, {
   type GeoJSONSource,
   type Map as MlMap,
@@ -7,16 +7,57 @@ import maplibregl, {
 import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
 import { styleForBaseMap } from "../lib/mapStyles";
 import { breadcrumbCoords } from "../lib/timeAbsorb";
-import { bearingBetween, fovWedgeRing } from "../lib/directionWedge";
-import { stackInfoById } from "../lib/markerLayout";
+import {
+  bearingBetween,
+  fovWedgeRing,
+  wedgeRangeMeters,
+} from "../lib/directionWedge";
+import {
+  computeClusterMoveUpdates,
+  stackInfoById,
+  type StackInfo,
+} from "../lib/markerLayout";
+import { clusterPinHtml, singlePinHtml } from "../lib/pinMarkup";
 import {
   cancelPlaceDrag,
   endPlaceDrag,
   getPlaceDrag,
-  POM_PHOTO_DRAG_MIME,
-  readPhotoDragIds,
+  subscribePlaceDrag,
 } from "../lib/placeDrag";
 import { mapCanvasLooksBlank } from "../lib/webgl";
+
+type FitPadding = { top: number; bottom: number; left: number; right: number };
+
+const DEFAULT_FIT_PADDING: FitPadding = {
+  top: 148,
+  bottom: 224,
+  left: 52,
+  right: 92,
+};
+
+function clampMapLibrePadding(map: MlMap, raw?: FitPadding): FitPadding {
+  const pad = raw ?? DEFAULT_FIT_PADDING;
+  const canvas = map.getCanvas();
+  const w = canvas.clientWidth || map.getContainer().clientWidth || 0;
+  const h = canvas.clientHeight || map.getContainer().clientHeight || 0;
+  const maxV = Math.max(0, h - 100);
+  const maxH = Math.max(0, w - 100);
+  let top = Math.max(0, pad.top);
+  let bottom = Math.max(0, pad.bottom);
+  if (top + bottom > maxV && top + bottom > 0) {
+    const scale = maxV / (top + bottom);
+    top = Math.floor(top * scale);
+    bottom = Math.floor(bottom * scale);
+  }
+  let left = Math.max(0, pad.left);
+  let right = Math.max(0, pad.right);
+  if (left + right > maxH && left + right > 0) {
+    const scale = maxH / (left + right);
+    left = Math.floor(left * scale);
+    right = Math.floor(right * scale);
+  }
+  return { top, bottom, left, right };
+}
 
 type Props = {
   photos: Photo[];
@@ -24,25 +65,60 @@ type Props = {
   baseMap: BaseMapMode;
   flyToRequest: { gps: GpsPoint; nonce: number } | null;
   fitRequest?: { points: GpsPoint[]; nonce: number } | null;
+  zoomRequest?: { delta: 1 | -1; nonce: number } | null;
+  onZoomBoundsChange?: (bounds: { canZoomIn: boolean; canZoomOut: boolean }) => void;
+  fitPadding?: FitPadding;
   placing: boolean;
   showBreadcrumb: boolean;
   gpxLine?: GpsPoint[] | null;
   onMapClick: (gps: GpsPoint) => void;
   onClusterClick: (ids: string[]) => void;
+  onClusterMove: (ids: string[], to: GpsPoint, from: GpsPoint) => void;
   onPinClick: (id: string, additive: boolean) => void;
+  onPinMove: (id: string, gps: GpsPoint) => void;
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
   onDirectionChange: (id: string, degrees: number) => void;
   onFatalMapError?: () => void;
 };
 
+type PinDragState = {
+  mode: "move" | "direction" | "ignore";
+  origin: GpsPoint;
+  currentGps?: GpsPoint;
+  bearing: number | null;
+  memberIds?: string[];
+  clusterOrigin?: GpsPoint;
+};
+
+type ActiveClusterDrag = {
+  clusterId: number;
+  origin: GpsPoint;
+  memberIds: string[];
+  ignored: boolean;
+};
+
+type PendingMovedCluster = {
+  clusterId: number;
+  target: [number, number];
+  movedAt: number;
+};
+
+function isPointOverMap(el: HTMLElement, x: number, y: number): boolean {
+  const rect = el.getBoundingClientRect();
+  if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
+    return false;
+  }
+  const hit = document.elementFromPoint(x, y);
+  return hit !== null && el.contains(hit);
+}
+
 type FeatureProps = {
   id: string;
-  selected: boolean;
   thumb: string;
   name: string;
 };
 
-function toFeatureCollection(photos: Photo[], selectedIds: Set<string>) {
+function toFeatureCollection(photos: Photo[]) {
   return {
     type: "FeatureCollection" as const,
     features: photos
@@ -51,7 +127,6 @@ function toFeatureCollection(photos: Photo[], selectedIds: Set<string>) {
         type: "Feature" as const,
         properties: {
           id: p.id,
-          selected: selectedIds.has(p.id),
           thumb: p.thumbUrl ?? "",
           name: p.name,
         } satisfies FeatureProps,
@@ -75,12 +150,17 @@ export function MapView({
   baseMap,
   flyToRequest,
   fitRequest,
+  zoomRequest,
+  onZoomBoundsChange,
+  fitPadding,
   placing,
   showBreadcrumb,
   gpxLine,
   onMapClick,
   onClusterClick,
+  onClusterMove,
   onPinClick,
+  onPinMove,
   onDropPhotos,
   onDirectionChange,
   onFatalMapError,
@@ -90,27 +170,83 @@ export function MapView({
   const markersRef = useRef<globalThis.Map<string, maplibregl.Marker>>(
     new globalThis.Map(),
   );
+  const clusterMarkersRef = useRef<globalThis.Map<number, maplibregl.Marker>>(
+    new globalThis.Map(),
+  );
+  const clusterMembersRef = useRef<globalThis.Map<number, string[]>>(
+    new globalThis.Map(),
+  );
+  const clusterCoordsRef = useRef<globalThis.Map<number, GpsPoint>>(
+    new globalThis.Map(),
+  );
+  const clusterCountsRef = useRef<globalThis.Map<number, number>>(
+    new globalThis.Map(),
+  );
+  const activeClusterDragRef = useRef<ActiveClusterDrag | null>(null);
+  const pendingMovedClusterRef = useRef<PendingMovedCluster | null>(null);
+  const clusterSyncSeqRef = useRef(0);
   const onMapClickRef = useRef(onMapClick);
   const onClusterClickRef = useRef(onClusterClick);
+  const onClusterMoveRef = useRef(onClusterMove);
   const onPinClickRef = useRef(onPinClick);
+  const onPinMoveRef = useRef(onPinMove);
   const onDropPhotosRef = useRef(onDropPhotos);
   const onDirectionChangeRef = useRef(onDirectionChange);
   const onFatalMapErrorRef = useRef(onFatalMapError);
+  const onZoomBoundsChangeRef = useRef(onZoomBoundsChange);
+  const fitPaddingRef = useRef(fitPadding);
   const placingRef = useRef(placing);
+  const photosRef = useRef(photos);
+  const photosById = useMemo(
+    () => new globalThis.Map(photos.map((p) => [p.id, p])),
+    [photos],
+  );
+  const photosByIdRef = useRef<globalThis.Map<string, Photo>>(photosById);
+  const stacks = useMemo(() => stackInfoById(photos), [photos]);
+  const stacksRef = useRef<globalThis.Map<string, StackInfo>>(stacks);
+  const selectedIdsRef = useRef(selectedIds);
+  const peersByIdRef = useRef<globalThis.Map<string, string[]>>(new globalThis.Map());
   const styleReadyRef = useRef(false);
   const fatalFiredRef = useRef(false);
   const fittedGpxRef = useRef<GpsPoint[] | null>(null);
-  const dragOriginRef = useRef<globalThis.Map<string, GpsPoint>>(new globalThis.Map());
+  const altKeyRef = useRef(false);
+  const dragStateRef = useRef<globalThis.Map<string, PinDragState>>(
+    new globalThis.Map(),
+  );
+  const lastDragEndAtRef = useRef(0);
+  const baseMapRef = useRef<BaseMapMode>("map");
+  const showBreadcrumbRef = useRef(showBreadcrumb);
+  const gpxLineRef = useRef(gpxLine);
+  const scheduleRefreshRef = useRef<((withFov?: boolean) => void) | null>(null);
+  const pendingZoomTargetRef = useRef<number | null>(null);
+  const [placeDragging, setPlaceDragging] = useState(() => !!getPlaceDrag());
+
+  photosRef.current = photos;
+  photosByIdRef.current = photosById;
+  stacksRef.current = stacks;
+  selectedIdsRef.current = selectedIds;
+  showBreadcrumbRef.current = showBreadcrumb;
+  gpxLineRef.current = gpxLine;
+  onZoomBoundsChangeRef.current = onZoomBoundsChange;
+  fitPaddingRef.current = fitPadding;
 
   useEffect(() => {
     onMapClickRef.current = onMapClick;
     onClusterClickRef.current = onClusterClick;
+    onClusterMoveRef.current = onClusterMove;
     onPinClickRef.current = onPinClick;
+    onPinMoveRef.current = onPinMove;
     onDropPhotosRef.current = onDropPhotos;
     onDirectionChangeRef.current = onDirectionChange;
     onFatalMapErrorRef.current = onFatalMapError;
     placingRef.current = placing;
   });
+
+  useEffect(() => {
+    return subscribePlaceDrag(() => {
+      setPlaceDragging(!!getPlaceDrag());
+    });
+  }, []);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -126,13 +262,104 @@ export function MapView({
       style: styleForBaseMap("map"),
       center: [127.0, 36.5],
       zoom: 6.2,
-      attributionControl: { compact: true },
+      minZoom: 2,
+      attributionControl: false,
     });
-    map.addControl(
-      new maplibregl.NavigationControl({ visualizePitch: false }),
-      "top-right",
-    );
     mapRef.current = map;
+
+    const emitZoomBounds = () => {
+      const z = map.getZoom();
+      onZoomBoundsChangeRef.current?.({
+        canZoomIn: z < map.getMaxZoom() - 1e-3,
+        canZoomOut: z > map.getMinZoom() + 1e-3,
+      });
+    };
+    emitZoomBounds();
+
+    let refreshRafId = 0;
+    let needsFovRefresh = false;
+
+    const runMarkerSync = () => {
+      if (!mapRef.current || fatalFiredRef.current || !styleReadyRef.current) {
+        return;
+      }
+      syncHtmlMarkers(
+        map,
+        photosRef.current,
+        stacksRef.current,
+        selectedIdsRef.current,
+        markersRef.current,
+        dragStateRef.current,
+        altKeyRef,
+        lastDragEndAtRef,
+        photosRef,
+        photosByIdRef,
+        selectedIdsRef,
+        peersByIdRef,
+        (id, additive) => onPinClickRef.current(id, additive),
+        (ids) => onClusterClickRef.current(ids),
+        (id, gps) => onPinMoveRef.current(id, gps),
+        (ids, to, from) => onClusterMoveRef.current(ids, to, from),
+        (id, deg) => onDirectionChangeRef.current(id, deg),
+      );
+      void syncClusterMarkers(
+        map,
+        mapRef,
+        clusterMarkersRef.current,
+        clusterMembersRef.current,
+        clusterCoordsRef.current,
+        clusterCountsRef.current,
+        activeClusterDragRef,
+        pendingMovedClusterRef,
+        dragStateRef.current,
+        altKeyRef,
+        clusterSyncSeqRef,
+        photosRef,
+        photosByIdRef,
+        selectedIdsRef,
+        lastDragEndAtRef,
+        (ids) => onClusterClickRef.current(ids),
+        (ids, to, from) => onClusterMoveRef.current(ids, to, from),
+      );
+      if (needsFovRefresh) {
+        needsFovRefresh = false;
+        syncFovOverlay(
+          map,
+          photosRef.current,
+          selectedIdsRef.current,
+          dragStateRef.current,
+        );
+      }
+    };
+
+    const scheduleRefresh = (withFov = false) => {
+      if (withFov) needsFovRefresh = true;
+      if (refreshRafId) return;
+      refreshRafId = window.requestAnimationFrame(() => {
+        refreshRafId = 0;
+        runMarkerSync();
+      });
+    };
+    scheduleRefreshRef.current = scheduleRefresh;
+
+    const onSourceData = (e: { sourceId?: string; isSourceLoaded?: boolean }) => {
+      if (e.sourceId === "photos" && e.isSourceLoaded) {
+        scheduleRefresh(false);
+      }
+    };
+    const onMoveOrZoomEnd = () => {
+      scheduleRefresh(true);
+    };
+
+    const onZoomEnd = () => {
+      pendingZoomTargetRef.current = null;
+      emitZoomBounds();
+    };
+
+    map.on("sourcedata", onSourceData);
+    map.on("moveend", onMoveOrZoomEnd);
+    map.on("zoomend", onMoveOrZoomEnd);
+    map.on("zoomend", onZoomEnd);
 
     map.on("error", (e) => {
       const err = e.error as Error | undefined;
@@ -153,6 +380,20 @@ export function MapView({
       window.clearTimeout(watchdog);
       ensurePhotoLayers(map);
       ensureOverlayLayers(map);
+      const source = map.getSource("photos") as GeoJSONSource | undefined;
+      if (source) {
+        source.setData(toFeatureCollection(photosRef.current) as never);
+      }
+      syncBreadcrumbOverlay(map, photosRef.current, showBreadcrumbRef.current);
+      syncGpxOverlay(map, gpxLineRef.current);
+      syncFovOverlay(
+        map,
+        photosRef.current,
+        selectedIdsRef.current,
+        dragStateRef.current,
+      );
+      scheduleRefresh(false);
+      emitZoomBounds();
       map.resize();
     });
 
@@ -183,18 +424,30 @@ export function MapView({
 
     map.on("click", "clusters", async (e) => {
       e.originalEvent.stopPropagation();
+      if (performance.now() - lastDragEndAtRef.current < 150) return;
       const feature = e.features?.[0];
       if (!feature || feature.geometry.type !== "Point") return;
-      const source = map.getSource("photos") as GeoJSONSource;
+      const source = map.getSource("photos") as GeoJSONSource | undefined;
+      if (!source) return;
       const clusterId = feature.properties?.cluster_id as number;
-      const leaves = await source.getClusterLeaves(clusterId, 200, 0);
-      const ids = leaves
-        .map((f) => String(f.properties?.id ?? ""))
-        .filter(Boolean);
-      onClusterClickRef.current(ids);
+      const count = Number(feature.properties?.point_count ?? 200);
+      try {
+        const leaves = await source.getClusterLeaves(
+          clusterId,
+          Math.max(count, 1),
+          0,
+        );
+        const ids = leaves
+          .map((f) => String(f.properties?.id ?? ""))
+          .filter(Boolean);
+        if (ids.length) onClusterClickRef.current(ids);
+      } catch {
+        /* cluster invalidated mid-click */
+      }
     });
 
     map.on("click", "unclustered-hit", (e) => {
+      if (performance.now() - lastDragEndAtRef.current < 150) return;
       const feats = (
         e as MapMouseEvent & {
           features?: Array<{ properties?: { id?: string } }>;
@@ -210,7 +463,13 @@ export function MapView({
     });
 
     map.on("click", (e) => {
-      if (!placingRef.current) return;
+      if (performance.now() - lastDragEndAtRef.current < 150) return;
+      if (!placingRef.current && selectedIdsRef.current.size === 0) return;
+      const target =
+        e.originalEvent?.target instanceof Element
+          ? e.originalEvent.target
+          : null;
+      if (target?.closest(".pom-ml-pin, .pom-ml-cluster")) return;
       const hits = map.queryRenderedFeatures(e.point, {
         layers: ["clusters", "unclustered-hit"].filter((id) => map.getLayer(id)),
       });
@@ -219,22 +478,42 @@ export function MapView({
     });
 
     map.on("mouseenter", "clusters", () => {
-      map.getCanvas().style.cursor = "pointer";
+      map.getCanvas().style.cursor = "grab";
     });
     map.on("mouseleave", "clusters", () => {
-      map.getCanvas().style.cursor = placingRef.current ? "crosshair" : "";
+      map.getCanvas().style.cursor = getPlaceDrag()
+        ? "copy"
+        : placingRef.current
+          ? "crosshair"
+          : "";
     });
 
     const el = containerRef.current;
+    const onContainerPointerDownCapture = (ev: PointerEvent) => {
+      if (ev.button === 0) {
+        lastDragEndAtRef.current = 0;
+      }
+    };
+    el?.addEventListener("pointerdown", onContainerPointerDownCapture, true);
+    const onKeyEvent = (ev: KeyboardEvent) => {
+      altKeyRef.current = ev.altKey;
+    };
+    const onPointerOrMouseDown = (ev: MouseEvent | PointerEvent) => {
+      altKeyRef.current = ev.altKey;
+    };
+    const onWindowBlur = () => {
+      altKeyRef.current = false;
+    };
+    window.addEventListener("keydown", onKeyEvent, true);
+    window.addEventListener("keyup", onKeyEvent, true);
+    window.addEventListener("pointerdown", onPointerOrMouseDown, true);
+    window.addEventListener("mousedown", onPointerOrMouseDown, true);
+    window.addEventListener("blur", onWindowBlur);
+
     const onPointerUp = (ev: PointerEvent) => {
       if (!getPlaceDrag() || !el || !mapRef.current) return;
+      if (!isPointOverMap(el, ev.clientX, ev.clientY)) return;
       const rect = el.getBoundingClientRect();
-      const over =
-        ev.clientX >= rect.left &&
-        ev.clientX <= rect.right &&
-        ev.clientY >= rect.top &&
-        ev.clientY <= rect.bottom;
-      if (!over) return;
       const sess = endPlaceDrag();
       if (!sess?.ids.length) return;
       const point = mapRef.current.unproject([
@@ -250,11 +529,33 @@ export function MapView({
     window.addEventListener("pointercancel", onPointerCancel, true);
 
     return () => {
+      if (refreshRafId) window.cancelAnimationFrame(refreshRafId);
+      scheduleRefreshRef.current = null;
+      map.off("sourcedata", onSourceData);
+      map.off("moveend", onMoveOrZoomEnd);
+      map.off("zoomend", onMoveOrZoomEnd);
+      map.off("zoomend", onZoomEnd);
+      pendingZoomTargetRef.current = null;
       window.clearTimeout(watchdog);
       resizeTimers.forEach((t) => window.clearTimeout(t));
       ro?.disconnect();
+      el?.removeEventListener("pointerdown", onContainerPointerDownCapture, true);
+      window.removeEventListener("keydown", onKeyEvent, true);
+      window.removeEventListener("keyup", onKeyEvent, true);
+      window.removeEventListener("pointerdown", onPointerOrMouseDown, true);
+      window.removeEventListener("mousedown", onPointerOrMouseDown, true);
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("pointerup", onPointerUp, true);
       window.removeEventListener("pointercancel", onPointerCancel, true);
+      dragStateRef.current.clear();
+      activeClusterDragRef.current = null;
+      pendingMovedClusterRef.current = null;
+      clusterSyncSeqRef.current += 1;
+      clusterMarkersRef.current.forEach((m) => m.remove());
+      clusterMarkersRef.current.clear();
+      clusterMembersRef.current.clear();
+      clusterCoordsRef.current.clear();
+      clusterCountsRef.current.clear();
       markersRef.current.forEach((m) => m.remove());
       markersRef.current.clear();
       map.remove();
@@ -265,66 +566,111 @@ export function MapView({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || fatalFiredRef.current) return;
+    if (baseMapRef.current === baseMap) return;
+    baseMapRef.current = baseMap;
+    const onStyleIdle = () => {
+      scheduleRefreshRef.current?.(true);
+    };
+    const onStyleData = () => {
+      ensurePhotoLayers(map);
+      ensureOverlayLayers(map);
+      const source = map.getSource("photos") as GeoJSONSource | undefined;
+      if (source) {
+        source.setData(toFeatureCollection(photosRef.current) as never);
+      }
+      syncBreadcrumbOverlay(map, photosRef.current, showBreadcrumbRef.current);
+      syncGpxOverlay(map, gpxLineRef.current);
+      syncFovOverlay(
+        map,
+        photosRef.current,
+        selectedIdsRef.current,
+        dragStateRef.current,
+      );
+      map.off("idle", onStyleIdle);
+      map.once("idle", onStyleIdle);
+      map.resize();
+      styleReadyRef.current = true;
+    };
+    let pendingStyleData: (() => void) | null = null;
     const apply = () => {
       const style = styleForBaseMap(baseMap);
       const center = map.getCenter();
       const zoom = map.getZoom();
       styleReadyRef.current = false;
+      activeClusterDragRef.current = null;
+      pendingMovedClusterRef.current = null;
+      clusterSyncSeqRef.current += 1;
+      clusterMarkersRef.current.forEach((m) => m.remove());
+      clusterMarkersRef.current.clear();
+      clusterMembersRef.current.clear();
+      clusterCoordsRef.current.clear();
+      clusterCountsRef.current.clear();
       map.setStyle(style as never);
-      map.once("styledata", () => {
-        ensurePhotoLayers(map);
-        ensureOverlayLayers(map);
+      pendingStyleData = () => {
+        pendingStyleData = null;
         map.jumpTo({ center, zoom });
-        map.resize();
-        styleReadyRef.current = true;
-      });
+        onStyleData();
+      };
+      map.once("styledata", pendingStyleData);
     };
     if (map.isStyleLoaded()) apply();
     else map.once("load", apply);
+    return () => {
+      if (pendingStyleData) map.off("styledata", pendingStyleData);
+      map.off("load", apply);
+      map.off("idle", onStyleIdle);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseMap]);
 
+  // Sync GeoJSON "photos" cluster source only when `photos` changes (never on selection clicks).
   useEffect(() => {
     const map = mapRef.current;
     if (!map || fatalFiredRef.current) return;
-    const pushData = () => {
+    const onIdleSync = () => {
+      scheduleRefreshRef.current?.(false);
+    };
+    const pushPhotos = () => {
+      if (!styleReadyRef.current) return;
       const source = map.getSource("photos") as GeoJSONSource | undefined;
-      if (source) {
-        source.setData(toFeatureCollection(photos, selectedIds) as never);
-      }
-      syncHtmlMarkers(
-        map,
-        photos,
-        selectedIds,
-        markersRef.current,
-        dragOriginRef.current,
-        (id, additive) => onPinClickRef.current(id, additive),
-        (ids) => onClusterClickRef.current(ids),
-        (id, deg) => onDirectionChangeRef.current(id, deg),
-      );
-      syncOverlays(map, photos, showBreadcrumb, gpxLine);
+      if (!source) return;
+      source.setData(toFeatureCollection(photos) as never);
+      // GeoJSON clustering runs in a worker; refresh HTML pins/clusters once rendered.
+      map.off("idle", onIdleSync);
+      map.once("idle", onIdleSync);
+      scheduleRefreshRef.current?.(false);
     };
-    const refresh = () => {
-      syncHtmlMarkers(
-        map,
-        photos,
-        selectedIds,
-        markersRef.current,
-        dragOriginRef.current,
-        (id, additive) => onPinClickRef.current(id, additive),
-        (ids) => onClusterClickRef.current(ids),
-        (id, deg) => onDirectionChangeRef.current(id, deg),
-      );
-    };
-    if (map.isStyleLoaded() && map.getSource("photos")) pushData();
-    else map.once("idle", pushData);
-    map.on("moveend", refresh);
-    map.on("zoomend", refresh);
+    if (styleReadyRef.current && map.getSource("photos")) {
+      pushPhotos();
+    } else {
+      map.once("idle", pushPhotos);
+    }
     return () => {
-      map.off("moveend", refresh);
-      map.off("zoomend", refresh);
+      map.off("idle", pushPhotos);
+      map.off("idle", onIdleSync);
     };
-  }, [photos, selectedIds, showBreadcrumb, gpxLine]);
+  }, [photos]);
+
+  // Sync breadcrumb polyline only when `photos` or `showBreadcrumb` changes.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || fatalFiredRef.current || !styleReadyRef.current) return;
+    syncBreadcrumbOverlay(map, photos, showBreadcrumb);
+  }, [photos, showBreadcrumb]);
+
+  // Sync GPX polyline only when `gpxLine` changes.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || fatalFiredRef.current || !styleReadyRef.current) return;
+    syncGpxOverlay(map, gpxLine);
+  }, [gpxLine]);
+
+  // Sync HTML markers, cluster selection rings, and FOV wedges on photo or selection changes.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || fatalFiredRef.current || !styleReadyRef.current) return;
+    scheduleRefreshRef.current?.(true);
+  }, [photos, selectedIds]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -334,23 +680,45 @@ export function MapView({
     }
     if (fittedGpxRef.current === gpxLine) return;
     fittedGpxRef.current = gpxLine;
+    pendingZoomTargetRef.current = null;
     const bounds = new maplibregl.LngLatBounds();
     for (const pt of gpxLine) {
       bounds.extend([pt.lon, pt.lat]);
     }
     if (!bounds.isEmpty()) {
-      map.fitBounds(bounds, { padding: 60 });
+      map.fitBounds(bounds, {
+        padding: clampMapLibrePadding(map, fitPaddingRef.current),
+      });
     }
   }, [gpxLine]);
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !zoomRequest || fatalFiredRef.current) return;
+    const base = pendingZoomTargetRef.current ?? map.getZoom();
+    const target = Math.min(
+      map.getMaxZoom(),
+      Math.max(map.getMinZoom(), Math.round(base) + zoomRequest.delta),
+    );
+    if (
+      pendingZoomTargetRef.current === null &&
+      Math.abs(target - map.getZoom()) < 1e-3
+    ) {
+      return;
+    }
+    pendingZoomTargetRef.current = target;
+    map.easeTo({ zoom: target, duration: 250 });
+  }, [zoomRequest]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !flyToRequest || fatalFiredRef.current) return;
+    pendingZoomTargetRef.current = null;
     map.flyTo({
       center: [flyToRequest.gps.lon, flyToRequest.gps.lat],
-      zoom: Math.max(map.getZoom(), 13),
+      zoom: Math.max(map.getZoom(), 15),
       essential: true,
-      duration: 900,
+      duration: 500,
     });
   }, [flyToRequest]);
 
@@ -364,6 +732,7 @@ export function MapView({
     ) {
       return;
     }
+    pendingZoomTargetRef.current = null;
     if (fitRequest.points.length === 1) {
       const pt = fitRequest.points[0];
       map.flyTo({
@@ -379,7 +748,7 @@ export function MapView({
       }
       if (!bounds.isEmpty()) {
         map.fitBounds(bounds, {
-          padding: { top: 60, bottom: 170, left: 60, right: 60 },
+          padding: clampMapLibrePadding(map, fitPaddingRef.current),
           maxZoom: 16,
           duration: 900,
         });
@@ -390,34 +759,16 @@ export function MapView({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    map.getCanvas().style.cursor = placing ? "crosshair" : "";
-  }, [placing]);
+    const cursor = placeDragging ? "copy" : placing ? "crosshair" : "";
+    map.getCanvas().style.cursor = cursor;
+    if (containerRef.current) containerRef.current.style.cursor = cursor;
+  }, [placing, placeDragging]);
 
   return (
     <div
       ref={containerRef}
-      className="absolute inset-0 z-0 bg-[#e8eef2]"
-      onDragOver={(e) => {
-        const types = e.dataTransfer.types;
-        if (
-          types.includes(POM_PHOTO_DRAG_MIME) ||
-          types.includes("text/plain")
-        ) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "copy";
-        }
-      }}
-      onDrop={(e) => {
-        const ids = readPhotoDragIds(e.dataTransfer);
-        if (!ids?.length || !mapRef.current) return;
-        e.preventDefault();
-        const rect = mapRef.current.getCanvas().getBoundingClientRect();
-        const point = mapRef.current.unproject([
-          e.clientX - rect.left,
-          e.clientY - rect.top,
-        ]);
-        onDropPhotosRef.current(ids, { lat: point.lat, lon: point.lng });
-      }}
+      data-testid="pom-map"
+      className="absolute inset-0 z-0 bg-[#1c1c1e]"
     />
   );
 }
@@ -426,35 +777,23 @@ function ensurePhotoLayers(map: MlMap) {
   if (map.getSource("photos")) return;
   map.addSource("photos", {
     type: "geojson",
-    data: toFeatureCollection([], new Set()),
+    data: toFeatureCollection([]),
     cluster: true,
     // Keep same/near spots clustered until very close — no fake spiral offsets.
     clusterMaxZoom: 18,
     clusterRadius: 56,
   });
+  // Invisible query/hit layer for GeoJSON clusters; rendered via stacked HTML markers.
   map.addLayer({
     id: "clusters",
     type: "circle",
     source: "photos",
     filter: ["has", "point_count"],
     paint: {
-      "circle-color": "#2f9e9a",
-      "circle-radius": ["step", ["get", "point_count"], 18, 10, 22, 30, 28],
-      "circle-opacity": 0.92,
-      "circle-stroke-width": 3,
-      "circle-stroke-color": "#ffffff",
+      "circle-radius": 26,
+      "circle-opacity": 0,
+      "circle-stroke-width": 0,
     },
-  });
-  map.addLayer({
-    id: "cluster-count",
-    type: "symbol",
-    source: "photos",
-    filter: ["has", "point_count"],
-    layout: {
-      "text-field": "{point_count_abbreviated}",
-      "text-size": 13,
-    },
-    paint: { "text-color": "#ffffff" },
   });
   map.addLayer({
     id: "unclustered-hit",
@@ -476,9 +815,9 @@ function ensureOverlayLayers(map: MlMap) {
       type: "line",
       source: "breadcrumb",
       paint: {
-        "line-color": "#2f9e9a",
+        "line-color": "#f0a324",
         "line-width": 2,
-        "line-opacity": 0.75,
+        "line-opacity": 0.85,
         "line-dasharray": [1.2, 1.6],
       },
     });
@@ -493,8 +832,8 @@ function ensureOverlayLayers(map: MlMap) {
       type: "fill",
       source: "fov",
       paint: {
-        "fill-color": "#2f9e9a",
-        "fill-opacity": 0.18,
+        "fill-color": "#e8921c",
+        "fill-opacity": 0.22,
       },
     });
     map.addLayer({
@@ -502,9 +841,9 @@ function ensureOverlayLayers(map: MlMap) {
       type: "line",
       source: "fov",
       paint: {
-        "line-color": "#2f9e9a",
-        "line-width": 1,
-        "line-opacity": 0.55,
+        "line-color": "#f5ad38",
+        "line-width": 1.25,
+        "line-opacity": 0.8,
       },
     });
   }
@@ -518,27 +857,96 @@ function ensureOverlayLayers(map: MlMap) {
       type: "line",
       source: "gpx-track",
       paint: {
-        "line-color": "#2f9e9a",
+        "line-color": "#378ef0",
         "line-width": 2.5,
-        "line-opacity": 0.7,
+        "line-opacity": 0.85,
       },
     });
   }
 }
 
-function syncOverlays(
+function syncFovOverlay(
+  map: MlMap,
+  photos: Photo[],
+  selectedIds: Set<string>,
+  dragStates: globalThis.Map<string, PinDragState>,
+) {
+  ensureOverlayLayers(map);
+  const fov = map.getSource("fov") as GeoJSONSource | undefined;
+  if (!fov) return;
+  const zoom = map.getZoom();
+  const features: Array<{
+    type: "Feature";
+    properties: { id: string };
+    geometry: { type: "Polygon"; coordinates: [[number, number][]] };
+  }> = [];
+
+  for (const p of photos) {
+    if (!p.gps) continue;
+    const drag = dragStates.get(p.id);
+    if (drag?.mode === "direction" && drag.bearing != null) {
+      const rangeM = wedgeRangeMeters(drag.origin.lat, zoom + 1);
+      features.push({
+        type: "Feature",
+        properties: { id: p.id },
+        geometry: {
+          type: "Polygon",
+          coordinates: [fovWedgeRing(drag.origin, drag.bearing, 54, rangeM)],
+        },
+      });
+      continue;
+    }
+    if (drag?.mode === "move") {
+      if (selectedIds.has(p.id) && p.direction != null) {
+        const pos = drag.currentGps ?? p.gps;
+        const rangeM = wedgeRangeMeters(pos.lat, zoom + 1);
+        features.push({
+          type: "Feature",
+          properties: { id: p.id },
+          geometry: {
+            type: "Polygon",
+            coordinates: [fovWedgeRing(pos, p.direction, 54, rangeM)],
+          },
+        });
+      }
+      continue;
+    }
+    if (
+      (!drag || drag.mode === "ignore") &&
+      selectedIds.has(p.id) &&
+      p.direction != null
+    ) {
+      const rangeM = wedgeRangeMeters(p.gps.lat, zoom + 1);
+      features.push({
+        type: "Feature",
+        properties: { id: p.id },
+        geometry: {
+          type: "Polygon",
+          coordinates: [fovWedgeRing(p.gps, p.direction, 54, rangeM)],
+        },
+      });
+    }
+  }
+  fov.setData({ type: "FeatureCollection", features } as never);
+}
+
+function syncBreadcrumbOverlay(
   map: MlMap,
   photos: Photo[],
   showBreadcrumb: boolean,
-  gpxLine?: GpsPoint[] | null,
 ) {
   ensureOverlayLayers(map);
-  const trail = breadcrumbCoords(photos);
   const breadcrumb = map.getSource("breadcrumb") as GeoJSONSource | undefined;
-  breadcrumb?.setData({
+  if (!breadcrumb) return;
+  if (!showBreadcrumb) {
+    breadcrumb.setData({ type: "FeatureCollection", features: [] } as never);
+    return;
+  }
+  const trail = breadcrumbCoords(photos);
+  breadcrumb.setData({
     type: "FeatureCollection",
     features:
-      showBreadcrumb && trail.length >= 2
+      trail.length >= 2
         ? [
             {
               type: "Feature",
@@ -551,7 +959,10 @@ function syncOverlays(
           ]
         : [],
   } as never);
+}
 
+function syncGpxOverlay(map: MlMap, gpxLine?: GpsPoint[] | null) {
+  ensureOverlayLayers(map);
   const gpxSource = map.getSource("gpx-track") as GeoJSONSource | undefined;
   gpxSource?.setData({
     type: "FeatureCollection",
@@ -569,39 +980,40 @@ function syncOverlays(
           ]
         : [],
   } as never);
-
-  const fov = map.getSource("fov") as GeoJSONSource | undefined;
-  const features = photos
-    .filter((p) => p.gps && p.direction != null)
-    .map((p) => ({
-      type: "Feature" as const,
-      properties: { id: p.id },
-      geometry: {
-        type: "Polygon" as const,
-        coordinates: [fovWedgeRing(p.gps!, p.direction!)],
-      },
-    }));
-  fov?.setData({ type: "FeatureCollection", features } as never);
 }
 
 function syncHtmlMarkers(
   map: MlMap,
   photos: Photo[],
+  stacks: globalThis.Map<string, StackInfo>,
   selectedIds: Set<string>,
   markers: globalThis.Map<string, maplibregl.Marker>,
-  dragOrigins: globalThis.Map<string, GpsPoint>,
+  dragStates: globalThis.Map<string, PinDragState>,
+  altKeyRef: { current: boolean },
+  lastDragEndAtRef: { current: number },
+  photosRef: { current: Photo[] },
+  photosByIdRef: { current: globalThis.Map<string, Photo> },
+  selectedIdsRef: { current: Set<string> },
+  peersByIdRef: { current: globalThis.Map<string, string[]> },
   onPinClick: (id: string, additive: boolean) => void,
   onClusterClick: (ids: string[]) => void,
+  onPinMove: (id: string, gps: GpsPoint) => void,
+  onClusterMove: (ids: string[], to: GpsPoint, from: GpsPoint) => void,
   onDirectionChange: (id: string, degrees: number) => void,
 ) {
-  const placed = photos.filter((p) => p.gps);
-  const stacks = stackInfoById(photos);
-
   // One HTML pin per identical GPS (lead of stack). Never spiral-offset.
-  const leads = placed.filter((p) => (stacks.get(p.id)?.index ?? 0) === 0);
-  const keep = new Set(leads.map((p) => p.id));
+  const leads: Photo[] = [];
+  const keep = new Set<string>();
+  for (const p of photos) {
+    if (!p.gps) continue;
+    if ((stacks.get(p.id)?.index ?? 0) === 0) {
+      leads.push(p);
+      keep.add(p.id);
+    }
+  }
 
   for (const [id, marker] of markers) {
+    if (dragStates.has(id)) continue;
     if (!keep.has(id)) {
       marker.remove();
       markers.delete(id);
@@ -619,71 +1031,556 @@ function syncHtmlMarkers(
   }
 
   for (const photo of leads) {
-    const stack = stacks.get(photo.id)!;
+    const id = photo.id;
+    const stack = stacks.get(id)!;
     const peerIds = stack.peers.map((p) => p.id);
-    const selected = peerIds.some((id) => selectedIds.has(id));
+    peersByIdRef.current.set(id, peerIds);
+
+    if (dragStates.has(id)) continue;
+
+    const selected = peerIds.some((pid) => selectedIds.has(pid));
+    const isStack = stack.total > 1;
     // Show HTML thumb only when geo-cluster released this lead (or stack).
-    const visible = peerIds.some((id) => unclusteredIds.has(id));
+    const visible = peerIds.some((pid) => unclusteredIds.has(pid));
     const shown: [number, number] = [photo.gps!.lon, photo.gps!.lat];
-    let marker = markers.get(photo.id);
+    let marker = markers.get(id);
     if (!marker) {
       const el = document.createElement("button");
       el.type = "button";
-      el.className = "pom-pin";
-      el.style.cssText =
-        "border:0;background:transparent;padding:0;cursor:grab;filter:drop-shadow(0 8px 16px rgba(26,35,48,.18));";
+      el.className = isStack ? "pom-ml-cluster" : "pom-ml-pin";
+      el.draggable = false;
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        if (peerIds.length > 1) onClusterClick(peerIds);
-        else onPinClick(photo.id, ev.metaKey || ev.ctrlKey);
+        if (performance.now() - lastDragEndAtRef.current < 150) return;
+        const currentPeers = peersByIdRef.current.get(id) ?? [id];
+        if (currentPeers.length > 1) onClusterClick(currentPeers);
+        else onPinClick(id, ev.metaKey || ev.ctrlKey);
       });
-      marker = new maplibregl.Marker({
+      const created = new maplibregl.Marker({
         element: el,
         anchor: "bottom",
         draggable: true,
+        clickTolerance: 5,
       })
         .setLngLat(shown)
         .addTo(map);
-      marker.on("dragstart", () => {
-        dragOrigins.set(photo.id, { ...photo.gps! });
+      created.on("dragstart", (ev) => {
+        const cur = photosByIdRef.current.get(id);
+        if (!cur?.gps) return;
+        const currentPeers = peersByIdRef.current.get(id) ?? [id];
+        const isStackNow = currentPeers.length > 1;
+        const oe = (ev as { originalEvent?: MouseEvent }).originalEvent;
+        const isAlt = Boolean(oe?.altKey || altKeyRef.current);
+        const origin = { ...cur.gps };
+        const mode: PinDragState["mode"] = isStackNow
+          ? isAlt
+            ? "ignore"
+            : "move"
+          : isAlt
+            ? "direction"
+            : "move";
+
+        if (mode === "ignore") {
+          dragStates.set(id, {
+            mode: "ignore",
+            origin,
+            bearing: null,
+            memberIds: currentPeers,
+          });
+          created.setLngLat([origin.lon, origin.lat]);
+          return;
+        }
+
+        if (mode === "move") {
+          el.classList.add("is-dragging");
+          el.querySelector(".pom-cluster-shell")?.classList.add("is-dragging");
+        }
+
+        if (isStackNow) {
+          for (const pid of currentPeers) {
+            const p = photosByIdRef.current.get(pid);
+            if (!p?.gps) continue;
+            dragStates.set(pid, {
+              mode: "move",
+              origin: { ...p.gps },
+              currentGps: { ...p.gps },
+              bearing: p.direction ?? null,
+              memberIds: currentPeers,
+              clusterOrigin: origin,
+            });
+          }
+        } else {
+          dragStates.set(id, {
+            mode,
+            origin,
+            bearing: cur.direction ?? null,
+          });
+        }
       });
-      marker.on("drag", () => {
-        const origin = dragOrigins.get(photo.id);
-        const ll = marker!.getLngLat();
-        if (!origin) return;
-        onDirectionChange(
-          photo.id,
-          bearingBetween(origin, { lat: ll.lat, lon: ll.lng }),
+      created.on("drag", () => {
+        const st = dragStates.get(id);
+        if (!st) return;
+        if (st.mode === "ignore") {
+          created.setLngLat([st.origin.lon, st.origin.lat]);
+          return;
+        }
+        const ll = created.getLngLat();
+        if (st.mode === "move") {
+          if (st.memberIds && st.memberIds.length > 1) {
+            const memberTargets: Array<{ id: string; gps: GpsPoint }> = [];
+            for (const pid of st.memberIds) {
+              const memberState = dragStates.get(pid);
+              if (memberState) {
+                memberTargets.push({ id: pid, gps: memberState.origin });
+              }
+            }
+            const moved = computeClusterMoveUpdates(
+              memberTargets,
+              { lat: ll.lat, lon: ll.lng },
+              st.clusterOrigin ?? st.origin,
+            );
+            let anyWedge = false;
+            for (const u of moved) {
+              const memberState = dragStates.get(u.id);
+              if (memberState) memberState.currentGps = u.gps;
+              const p = photosByIdRef.current.get(u.id);
+              if (p?.direction != null && selectedIdsRef.current.has(u.id)) {
+                anyWedge = true;
+              }
+            }
+            if (anyWedge) {
+              syncFovOverlay(
+                map,
+                photosRef.current,
+                selectedIdsRef.current,
+                dragStates,
+              );
+            }
+            return;
+          }
+          const cur = photosByIdRef.current.get(id);
+          if (cur?.direction != null && selectedIdsRef.current.has(id)) {
+            st.currentGps = { lat: ll.lat, lon: ll.lng };
+            syncFovOverlay(
+              map,
+              photosRef.current,
+              selectedIdsRef.current,
+              dragStates,
+            );
+          }
+          return;
+        }
+        const bearing = bearingBetween(st.origin, {
+          lat: ll.lat,
+          lon: ll.lng,
+        });
+        st.bearing = bearing;
+        created.setLngLat([st.origin.lon, st.origin.lat]);
+        syncFovOverlay(
+          map,
+          photosRef.current,
+          selectedIdsRef.current,
+          dragStates,
         );
       });
-      marker.on("dragend", () => {
-        marker!.setLngLat([photo.gps!.lon, photo.gps!.lat]);
-        dragOrigins.delete(photo.id);
+      created.on("dragend", () => {
+        const st = dragStates.get(id);
+        const cur = photosByIdRef.current.get(id);
+        el.classList.remove("is-dragging");
+        el.querySelector(".pom-cluster-shell")?.classList.remove("is-dragging");
+        if (st?.memberIds && st.memberIds.length > 1) {
+          for (const pid of st.memberIds) dragStates.delete(pid);
+        } else {
+          dragStates.delete(id);
+        }
+        lastDragEndAtRef.current = performance.now();
+        if (!st) return;
+        if (st.mode === "ignore") {
+          created.setLngLat([st.origin.lon, st.origin.lat]);
+          return;
+        }
+        if (st.mode === "move") {
+          const ll = created.getLngLat();
+          const targetGps = { lat: ll.lat, lon: ll.lng };
+          if (st.memberIds && st.memberIds.length > 1) {
+            onClusterMove(st.memberIds, targetGps, st.clusterOrigin ?? st.origin);
+          } else {
+            onPinMove(id, targetGps);
+          }
+        } else {
+          if (!cur?.gps) {
+            created.remove();
+            markers.delete(id);
+            syncFovOverlay(
+              map,
+              photosRef.current,
+              selectedIdsRef.current,
+              dragStates,
+            );
+            return;
+          }
+          const origin = cur.gps;
+          created.setLngLat([origin.lon, origin.lat]);
+          if (st.bearing != null) {
+            onDirectionChange(id, st.bearing);
+          }
+          syncFovOverlay(
+            map,
+            photosRef.current,
+            selectedIdsRef.current,
+            dragStates,
+          );
+        }
       });
-      markers.set(photo.id, marker);
-    } else if (!dragOrigins.has(photo.id)) {
+      markers.set(id, created);
+      marker = created;
+    } else {
       marker.setLngLat(shown);
+      marker.setDraggable(true);
     }
 
     const el = marker.getElement();
+    el.classList.toggle("pom-ml-cluster", isStack);
+    el.classList.toggle("pom-ml-pin", !isStack);
+    el.style.zIndex = selected ? "2" : "1";
     el.style.display = visible ? "block" : "none";
-    if (visible) el.innerHTML = pinHtml(photo, selected, stack.total);
+    if (visible) {
+      const html = isStack
+        ? clusterPinHtml(stack.peers, stack.total, selectedIds)
+        : singlePinHtml(photo, selected);
+      if (el.dataset.pomHtml !== html) {
+        el.innerHTML = html;
+        el.dataset.pomHtml = html;
+      }
+    }
   }
 }
 
-function pinHtml(photo: Photo, selected: boolean, stackCount: number) {
-  const border = selected ? "3px solid #2f9e9a" : "3px solid #fff";
-  const label = photo.format.toUpperCase();
-  const thumb = photo.thumbUrl
-    ? `<img src="${photo.thumbUrl}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:999px;max-width:none;max-height:none;" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';" /><div style="display:none;width:100%;height:100%;border-radius:999px;background:#d8e2e8;place-items:center;font-size:10px;font-weight:600;color:#6b7a88;">${label}</div>`
-    : `<div style="width:100%;height:100%;border-radius:999px;background:#d8e2e8;display:grid;place-items:center;font-size:10px;font-weight:600;color:#6b7a88;">${label}</div>`;
-  const badge =
-    stackCount > 1
-      ? `<span style="position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:999px;background:#2f9e9a;color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;border:2px solid #fff;">${stackCount}</span>`
-      : "";
-  return `<div style="display:flex;flex-direction:column;align-items:center;">
-    <div style="position:relative;width:52px;height:52px;border-radius:999px;overflow:visible;border:${border};background:#fff;">${thumb}${badge}</div>
-    <div style="width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:10px solid ${selected ? "#2f9e9a" : "#fff"};margin-top:-1px;"></div>
-    <div style="width:8px;height:8px;border-radius:999px;background:#2f9e9a;margin-top:2px;"></div>
-  </div>`;
+async function syncClusterMarkers(
+  map: MlMap,
+  mapRef: { current: MlMap | null },
+  clusterMarkers: globalThis.Map<number, maplibregl.Marker>,
+  clusterMembers: globalThis.Map<number, string[]>,
+  clusterCoords: globalThis.Map<number, GpsPoint>,
+  clusterCounts: globalThis.Map<number, number>,
+  activeClusterDragRef: { current: ActiveClusterDrag | null },
+  pendingMovedClusterRef: { current: PendingMovedCluster | null },
+  dragStates: globalThis.Map<string, PinDragState>,
+  altKeyRef: { current: boolean },
+  clusterSyncSeqRef: { current: number },
+  photosRef: { current: Photo[] },
+  photosByIdRef: { current: globalThis.Map<string, Photo> },
+  selectedIdsRef: { current: Set<string> },
+  lastDragEndAtRef: { current: number },
+  onClusterClick: (ids: string[]) => void,
+  onClusterMove: (ids: string[], to: GpsPoint, from: GpsPoint) => void,
+) {
+  const seq = ++clusterSyncSeqRef.current;
+
+  if (!map.getLayer("clusters") || !map.getSource("photos")) {
+    for (const marker of clusterMarkers.values()) marker.remove();
+    clusterMarkers.clear();
+    clusterMembers.clear();
+    clusterCoords.clear();
+    clusterCounts.clear();
+    activeClusterDragRef.current = null;
+    pendingMovedClusterRef.current = null;
+    return;
+  }
+
+  const source = map.getSource("photos") as GeoJSONSource;
+  const rawFeatures = map.queryRenderedFeatures({ layers: ["clusters"] });
+  const unique = new globalThis.Map<
+    number,
+    { clusterId: number; count: number; coords: [number, number] }
+  >();
+  for (const f of rawFeatures) {
+    if (f.geometry.type !== "Point") continue;
+    const cid = Number(f.properties?.cluster_id);
+    const count = Number(f.properties?.point_count ?? 0);
+    if (!Number.isFinite(cid) || count < 2) continue;
+    if (!unique.has(cid)) {
+      unique.set(cid, {
+        clusterId: cid,
+        count,
+        coords: f.geometry.coordinates as [number, number],
+      });
+    }
+  }
+
+  const draggingBefore = activeClusterDragRef.current?.clusterId ?? null;
+  for (const [cid, marker] of clusterMarkers) {
+    if (cid === draggingBefore) continue;
+    if (!unique.has(cid)) {
+      marker.remove();
+      clusterMarkers.delete(cid);
+      clusterMembers.delete(cid);
+      clusterCoords.delete(cid);
+      clusterCounts.delete(cid);
+      if (pendingMovedClusterRef.current?.clusterId === cid) {
+        pendingMovedClusterRef.current = null;
+      }
+    }
+  }
+
+  if (unique.size === 0) return;
+
+  const resolved = await Promise.all(
+    Array.from(unique.values()).map(async (item) => {
+      try {
+        const leaves = await source.getClusterLeaves(
+          item.clusterId,
+          Math.max(item.count, 1),
+          0,
+        );
+        const memberIds = leaves
+          .map((leaf) => String(leaf.properties?.id ?? ""))
+          .filter(Boolean);
+        return { ...item, memberIds };
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  if (seq !== clusterSyncSeqRef.current || mapRef.current !== map) return;
+
+  const draggingCid = activeClusterDragRef.current?.clusterId ?? null;
+  const resolvedIds = new Set<number>();
+  const photosById = photosByIdRef.current;
+  const selectedIds = selectedIdsRef.current;
+
+  for (const item of resolved) {
+    if (!item) continue;
+    resolvedIds.add(item.clusterId);
+    if (item.clusterId === draggingCid) continue;
+
+    clusterMembers.set(item.clusterId, item.memberIds);
+    clusterCounts.set(item.clusterId, item.count);
+
+    const pending = pendingMovedClusterRef.current;
+    let nextCoords = item.coords;
+    if (pending && pending.clusterId === item.clusterId) {
+      const arrived =
+        Math.hypot(
+          item.coords[0] - pending.target[0],
+          item.coords[1] - pending.target[1],
+        ) < 1e-5;
+      if (arrived || performance.now() - pending.movedAt >= 500) {
+        pendingMovedClusterRef.current = null;
+      } else {
+        nextCoords = pending.target;
+      }
+    }
+    clusterCoords.set(item.clusterId, {
+      lat: nextCoords[1],
+      lon: nextCoords[0],
+    });
+
+    const memberPhotos: Photo[] = [];
+    for (const pid of item.memberIds) {
+      const p = photosById.get(pid);
+      if (p) memberPhotos.push(p);
+    }
+    const anySelected = memberPhotos.some((p) => selectedIds.has(p.id));
+    const html = clusterPinHtml(memberPhotos, item.count, selectedIds);
+
+    let marker = clusterMarkers.get(item.clusterId);
+    if (!marker) {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "pom-ml-cluster";
+      el.draggable = false;
+      el.style.zIndex = anySelected ? "3" : "2";
+      const cid = item.clusterId;
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (performance.now() - lastDragEndAtRef.current < 150) return;
+        const ids = clusterMembers.get(cid) ?? [];
+        if (ids.length) {
+          onClusterClick(ids);
+          return;
+        }
+        const src = map.getSource("photos") as GeoJSONSource | undefined;
+        const expected = clusterCounts.get(cid) ?? 200;
+        if (src) {
+          void src
+            .getClusterLeaves(cid, Math.max(expected, 1), 0)
+            .then((leaves) => {
+              const leafIds = leaves
+                .map((leaf) => String(leaf.properties?.id ?? ""))
+                .filter(Boolean);
+              if (leafIds.length) onClusterClick(leafIds);
+            })
+            .catch(() => {
+              /* cluster invalidated mid-click */
+            });
+        }
+      });
+      el.innerHTML = html;
+      el.dataset.pomHtml = html;
+      const created = new maplibregl.Marker({
+        element: el,
+        anchor: "bottom",
+        draggable: true,
+        clickTolerance: 5,
+      })
+        .setLngLat(nextCoords)
+        .addTo(map);
+      created.on("dragstart", (ev) => {
+        const storedOrigin = clusterCoords.get(cid);
+        const curLl = created.getLngLat();
+        const origin: GpsPoint = storedOrigin
+          ? { ...storedOrigin }
+          : { lat: curLl.lat, lon: curLl.lng };
+        const oe = (ev as { originalEvent?: MouseEvent }).originalEvent;
+        const isAlt = Boolean(oe?.altKey || altKeyRef.current);
+        const memberIds = [...(clusterMembers.get(cid) ?? [])];
+        if (isAlt) {
+          activeClusterDragRef.current = {
+            clusterId: cid,
+            origin,
+            memberIds,
+            ignored: true,
+          };
+          created.setLngLat([origin.lon, origin.lat]);
+          return;
+        }
+        activeClusterDragRef.current = {
+          clusterId: cid,
+          origin,
+          memberIds,
+          ignored: false,
+        };
+        el.classList.add("is-dragging");
+        el.querySelector(".pom-cluster-shell")?.classList.add("is-dragging");
+        el.style.zIndex = "10";
+        for (const pid of memberIds) {
+          const p = photosByIdRef.current.get(pid);
+          if (!p?.gps) continue;
+          dragStates.set(pid, {
+            mode: "move",
+            origin: { ...p.gps },
+            currentGps: { ...p.gps },
+            bearing: p.direction ?? null,
+            memberIds,
+            clusterOrigin: origin,
+          });
+        }
+      });
+      created.on("drag", () => {
+        const active = activeClusterDragRef.current;
+        if (!active || active.clusterId !== cid) return;
+        if (active.ignored) {
+          created.setLngLat([active.origin.lon, active.origin.lat]);
+          return;
+        }
+        const ll = created.getLngLat();
+        const memberTargets: Array<{ id: string; gps: GpsPoint }> = [];
+        for (const pid of active.memberIds) {
+          const memberState = dragStates.get(pid);
+          if (memberState) {
+            memberTargets.push({ id: pid, gps: memberState.origin });
+          }
+        }
+        const moved = computeClusterMoveUpdates(
+          memberTargets,
+          { lat: ll.lat, lon: ll.lng },
+          active.origin,
+        );
+        let anyWedge = false;
+        for (const u of moved) {
+          const memberState = dragStates.get(u.id);
+          if (memberState) memberState.currentGps = u.gps;
+          const p = photosByIdRef.current.get(u.id);
+          if (p?.direction != null && selectedIdsRef.current.has(u.id)) {
+            anyWedge = true;
+          }
+        }
+        if (anyWedge) {
+          syncFovOverlay(
+            map,
+            photosRef.current,
+            selectedIdsRef.current,
+            dragStates,
+          );
+        }
+      });
+      created.on("dragend", () => {
+        const active = activeClusterDragRef.current;
+        activeClusterDragRef.current = null;
+        el.classList.remove("is-dragging");
+        el.querySelector(".pom-cluster-shell")?.classList.remove("is-dragging");
+        if (active) {
+          for (const pid of active.memberIds) dragStates.delete(pid);
+        }
+        lastDragEndAtRef.current = performance.now();
+        if (!active || active.clusterId !== cid) return;
+        if (active.ignored) {
+          created.setLngLat([active.origin.lon, active.origin.lat]);
+          return;
+        }
+        const ll = created.getLngLat();
+        const targetGps: GpsPoint = { lat: ll.lat, lon: ll.lng };
+        const commitMove = (ids: string[]) => {
+          if (ids.length === 0) return;
+          clusterCoords.set(cid, { ...targetGps });
+          pendingMovedClusterRef.current = {
+            clusterId: cid,
+            target: [targetGps.lon, targetGps.lat],
+            movedAt: performance.now(),
+          };
+          onClusterMove(ids, targetGps, active.origin);
+        };
+        const expectedCount = clusterCounts.get(cid) ?? 0;
+        if (
+          active.memberIds.length > 0 &&
+          active.memberIds.length >= expectedCount
+        ) {
+          commitMove(active.memberIds);
+        } else {
+          const src = map.getSource("photos") as GeoJSONSource | undefined;
+          if (src) {
+            void src
+              .getClusterLeaves(cid, Math.max(expectedCount, 1), 0)
+              .then((leaves) => {
+                const ids = leaves
+                  .map((leaf) => String(leaf.properties?.id ?? ""))
+                  .filter(Boolean);
+                commitMove(ids.length > 0 ? ids : active.memberIds);
+              })
+              .catch(() => {
+                commitMove(active.memberIds);
+              });
+          } else {
+            commitMove(active.memberIds);
+          }
+        }
+      });
+      clusterMarkers.set(cid, created);
+      marker = created;
+    } else {
+      marker.setLngLat(nextCoords);
+      const el = marker.getElement();
+      el.style.zIndex = anySelected ? "3" : "2";
+      if (el.dataset.pomHtml !== html) {
+        el.innerHTML = html;
+        el.dataset.pomHtml = html;
+      }
+    }
+  }
+
+  for (const [cid, marker] of clusterMarkers) {
+    if (cid === draggingCid) continue;
+    if (!resolvedIds.has(cid)) {
+      marker.remove();
+      clusterMarkers.delete(cid);
+      clusterMembers.delete(cid);
+      clusterCoords.delete(cid);
+      clusterCounts.delete(cid);
+      if (pendingMovedClusterRef.current?.clusterId === cid) {
+        pendingMovedClusterRef.current = null;
+      }
+    }
+  }
 }

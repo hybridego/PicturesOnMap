@@ -102,4 +102,8 @@ jobs:
         with:
           draft: false
           generate_release_notes: true
-          files: dist/*
+          files: |
+            dist/**/*.dmg
+            dist/**/*.exe
+            dist/**/*.deb
+            dist/**/*.AppImage

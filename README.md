@@ -5,20 +5,11 @@ Adobe Lightroom Classic Map 모듈 스타일의 **다크 그라파이트 스튜�
 
 ## 저장소
 
-**정식 Origin 레포:** [`lio-jeon/PicturesOnMap`](https://cursor.com/codebase/lio-jeon/PicturesOnMap)
+**GitHub 레포:** [`hybridego/PicturesOnMap`](https://github.com/hybridego/PicturesOnMap)
 
 ```bash
-git clone https://origin.cursor.com/lio-jeon/PicturesOnMap.git
+git clone https://github.com/hybridego/PicturesOnMap.git
 cd PicturesOnMap
-```
-
-이미 예전 tmp 클론을 쓰는 경우:
-
-```bash
-git remote set-url origin https://origin.cursor.com/lio-jeon/PicturesOnMap.git
-git fetch origin
-git checkout main
-git pull origin main
 ```
 
 ## 기능
@@ -123,3 +114,7 @@ CARTO basemaps CDN은 키가 필요해 워터마크 타일을 반환하므로 **
 
 - 원본 overwrite + **`-P` 기본** (파일 mtime 보존)
 - GPS lat/lon (+ 선택적 `GPSImgDirection`), 좌표 이동 시 기존 `GPSAltitude`/`GPSAltitudeRef` 제거, 위치 지우기 시 GPS 태그 전체 삭제(`-GPS:all=`, `-XMP-exif:GPS*=`)
+
+## 라이선스
+
+[MIT](./LICENSE)

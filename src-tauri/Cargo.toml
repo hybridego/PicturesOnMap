@@ -3,6 +3,7 @@ name = "pictures-on-map"
 version = "0.1.0"
 description = "Polished desktop geotagging — place photos on a map and write GPS to EXIF"
 authors = ["PicturesOnMap"]
+license = "MIT"
 edition = "2021"
 
 [lib]

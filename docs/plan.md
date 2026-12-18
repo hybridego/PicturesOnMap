@@ -6,8 +6,7 @@
 > 사진에 위치를 찍고, GPS를 EXIF에 심는 일만 한다.  
 > UI는 LR 복제가 아니라 **산뜻하고 세련된** 라이트 툴.
 
-**정식 레포:** Origin [`lio-jeon/PicturesOnMap`](https://cursor.com/codebase/lio-jeon/PicturesOnMap)  
-(`https://origin.cursor.com/lio-jeon/PicturesOnMap.git`)
+**저장소:** GitHub [`hybridego/PicturesOnMap`](https://github.com/hybridego/PicturesOnMap)
 
 ---
 
@@ -107,7 +106,7 @@ Core: Import · ExifReader/Writer(-P, direction) · GpxMatcher · TimeAbsorb · 
 | 지도 | 무료 타일; macOS Tauri = Leaflet 우선 |
 | 쓰기 | 원본 overwrite + **`-P` 기본 ON** |
 | UI | 산뜻 라이트, 한국어 |
-| 레포 | Origin `lio-jeon/PicturesOnMap` |
+| 레포 | GitHub `hybridego/PicturesOnMap` |
 
 ---
 

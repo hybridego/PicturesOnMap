@@ -1,20 +1,15 @@
 # PicturesOnMap — Claude Agent 핸드오프
 
-> Lio Jeon이 Cursor Project 대화를 Claude agent에 넘기기 위한 요약 패키지.  
+> 프로젝트 개발 맥락과 결정 사항을 정리한 핸드오프 문서.  
 > **제품 범위의 단일 기준:** [`product.md`](./product.md)  
 > **배송/기술 보완:** [`plan.md`](./plan.md)
 
 **생성일:** 2026-11-05 (Asia/Seoul)  
-**정식 레포:** Origin [`lio-jeon/PicturesOnMap`](https://cursor.com/codebase/lio-jeon/PicturesOnMap) (Private)  
+**저장소:** GitHub [`hybridego/PicturesOnMap`](https://github.com/hybridego/PicturesOnMap)  
 **Clone:**
 ```bash
-curl -fsSL https://downloads.cursor.com/origin/install.sh | sh
-origin auth login
-origin repo clone lio-jeon/PicturesOnMap
+git clone https://github.com/hybridego/PicturesOnMap.git
 ```
-(`origin` 미발견 시: `export PATH="$HOME/.local/bin:$PATH"`)
-
-**Cursor Project run:** https://cursor.com/agents/bc-a8838807-4466-40ed-95b8-a45eefe7e3f5
 
 ---
 
@@ -55,7 +50,7 @@ Lightroom Classic **Map 모듈만** 떼어낸 데스크톱 앱: 사진을 지도
 2. PNG, 무료 지도, 줌 클러스터, 일반/위성 토글, 1·2차 분리 합의  
 3. 일괄 배치·주소 검색·GPX·미배치 필터 추가; 구현 쉬운 순 페이즈  
 4. “한번에 제대로” 구현 착수 → Tauri 앱 슬라이스  
-5. Origin 임시 레포(`tmp-…`) → 정식 `lio-jeon/PicturesOnMap`  
+5. 초기 임시 저장소 → 정식 `hybridego/PicturesOnMap`  
 6. 맥 이슈 연쇄: 빈 지도(MapLibre) → CARTO API 키 → 핀/DnD → 스파이럴 퍼짐(LR 위반) → 포인터 드래그+클러스터로 교정  
 7. 추가 기능: mtime `-P`, 복사/붙여넣기, breadcrumb, 퀵뷰, 위치흡수, 방향  
 8. **제품 정의서 `product.md`** 단일 SoT로 통합  
@@ -74,7 +69,7 @@ Lightroom Classic **Map 모듈만** 떼어낸 데스크톱 앱: 사진을 지도
 ```
 당신은 PicturesOnMap 작업을 이어받는다.
 1) 먼저 docs/product.md 전체를 제품 SoT로 따른다.
-2) 레포는 Origin lio-jeon/PicturesOnMap (Private).
+2) 레포는 GitHub hybridego/PicturesOnMap.
 3) Lightroom Map UX를 깨지 말 것: 같은 위치=1마커+장수, 필름→지도 드래그 즉시 배치, 미배치/미저장 배지.
 4) CARTO 등 API 키 필수 타일 쓰지 말 것. OSM + Esri.
 5) EXIF 쓰기는 ExifTool, mtime -P 기본 ON.
@@ -88,8 +83,7 @@ Lightroom Classic **Map 모듈만** 떼어낸 데스크톱 앱: 사진을 지도
 - [ ] `docs/plan.md` — 페이즈·기술 보완  
 - [ ] `docs/claude-handoff.md` — 이 파일  
 - [ ] (선택) `media/ui-mockup-*.png`, `media/demo-*.png`  
-- [ ] (선택) Project run 링크 위 URL  
 
 ---
 
-**참고:** Cursor Project 채팅 전문을 한 번에 “Export chat”으로 내려받는 UI는 이 환경에서 보장되지 않는다. Claude 전달용으로는 위 문서 패키지 + `product.md`가 가장 정확하다. 필요하면 특정 구간 대화만 추가 요약해 달라고 요청하면 된다.
+**참고:** 개발 컨텍스트 전달용으로는 위 문서 패키지 + `product.md`가 가장 정확하다. 필요하면 특정 구간만 추가 요약해 달라고 요청하면 된다.

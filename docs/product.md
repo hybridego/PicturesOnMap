@@ -5,7 +5,7 @@
 
 **한 문장:** 사진을 지도에 놓고 GPS만 심는, 가볍고 세련된 데스크톱 도구.
 
-**정식 레포:** Origin [`lio-jeon/PicturesOnMap`](https://origin.cursor.com/lio-jeon/PicturesOnMap.git)  
+**저장소:** GitHub [`hybridego/PicturesOnMap`](https://github.com/hybridego/PicturesOnMap)  
 **최종 갱신:** 2026-11-19 (4차 A/B/C 출시 및 2026-11 개선·지도 인터랙션/E2E 반영)
 
 ---

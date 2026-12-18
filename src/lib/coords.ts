@@ -18,15 +18,27 @@ function fromLatLon(lat: number, lon: number): GpsPoint | null {
 }
 
 function parseUrlCoords(s: string): GpsPoint | null {
-  // Google Maps /@37.5665,126.9780,15z
-  const atMatch = s.match(/@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/);
-  if (atMatch) {
-    return fromLatLon(Number(atMatch[1]), Number(atMatch[2]));
+  // A place URL may include both a precise pin and a different map center.
+  // Prefer the pin, including OpenStreetMap marker links and encoded URL pairs.
+  try {
+    s = decodeURIComponent(s);
+  } catch {
+    // A malformed escape elsewhere in a shared link should not crash the input.
+  }
+  const markerLat = s.match(/[?&]mlat=(-?\d+(?:\.\d+)?)(?:[&#]|$)/i);
+  const markerLon = s.match(/[?&]mlon=(-?\d+(?:\.\d+)?)(?:[&#]|$)/i);
+  if (markerLat && markerLon) {
+    return fromLatLon(Number(markerLat[1]), Number(markerLon[1]));
   }
   // Google Maps protobuf !3d37.5665!4d126.9780
   const pbMatch = s.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
   if (pbMatch) {
     return fromLatLon(Number(pbMatch[1]), Number(pbMatch[2]));
+  }
+  // Google Maps /@37.5665,126.9780,15z
+  const atMatch = s.match(/@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/);
+  if (atMatch) {
+    return fromLatLon(Number(atMatch[1]), Number(atMatch[2]));
   }
   // Query params ?q=37.5665,126.9780 or &ll=... or &query=...
   const qMatch = s.match(
@@ -35,7 +47,8 @@ function parseUrlCoords(s: string): GpsPoint | null {
   if (qMatch) {
     return fromLatLon(Number(qMatch[1]), Number(qMatch[2]));
   }
-  return null;
+  const osm = s.match(/#map=\d+(?:\.\d+)?\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)/i);
+  return osm ? fromLatLon(Number(osm[1]), Number(osm[2])) : null;
 }
 
 type ParsedAngle = {

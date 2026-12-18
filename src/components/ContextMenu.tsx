@@ -22,19 +22,30 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   // Reposition to stay within viewport bounds
   useLayoutEffect(() => {
     if (!menuRef.current) return;
-    const rect = menuRef.current.getBoundingClientRect();
+    const { offsetWidth: width, offsetHeight: height } = menuRef.current;
     const pad = 8;
     let nextLeft = x;
     let nextTop = y;
 
-    if (x + rect.width > window.innerWidth - pad) {
-      nextLeft = Math.max(pad, window.innerWidth - rect.width - pad);
+    if (x + width > window.innerWidth - pad) {
+      nextLeft = Math.max(pad, window.innerWidth - width - pad);
     }
-    if (y + rect.height > window.innerHeight - pad) {
-      nextTop = Math.max(pad, y - rect.height);
+    if (y + height > window.innerHeight - pad) {
+      nextTop = Math.max(pad, y - height);
     }
 
-    setCoords({ left: nextLeft, top: nextTop });
+    setCoords({ left: Math.max(pad, nextLeft), top: Math.max(pad, nextTop) });
+    const previous = document.activeElement;
+    const menu = menuRef.current;
+    menu.querySelector("button")?.focus({ preventScroll: true });
+    return () => {
+      if (
+        previous instanceof HTMLElement &&
+        menu.contains(document.activeElement)
+      ) {
+        previous.focus({ preventScroll: true });
+      }
+    };
   }, [x, y]);
 
   // Close on outside click, Esc, or scroll
@@ -73,6 +84,26 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
       className="pom-pop-in fixed z-50 min-w-[196px] overflow-hidden rounded-[6px] border border-[#45454c] bg-[#28282c]/96 py-1 text-xs text-[#e4e4e7] shadow-2xl"
       style={{ left: coords.left, top: coords.top }}
       role="menu"
+      aria-label="사진 메뉴"
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Tab") {
+          onClose();
+          return;
+        }
+        const buttons = Array.from(e.currentTarget.querySelectorAll("button"));
+        const index = buttons.findIndex((button) => button === e.target);
+        const next = {
+          ArrowDown: (index + 1) % buttons.length,
+          ArrowUp: (index + buttons.length - 1) % buttons.length,
+          Home: 0,
+          End: buttons.length - 1,
+        }[e.key];
+        if (next !== undefined) {
+          e.preventDefault();
+          buttons[next]?.focus();
+        }
+      }}
     >
       {items.map((item, idx) => (
         <div key={idx} className="px-1">
@@ -82,6 +113,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
           <button
             type="button"
             role="menuitem"
+            tabIndex={-1}
             onClick={() => {
               item.onClick();
               onClose();

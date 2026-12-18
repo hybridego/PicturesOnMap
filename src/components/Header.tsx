@@ -1,10 +1,13 @@
 import { memo } from "react";
+import { isTauri } from "../lib/tauriApi";
 import type { AppSettings } from "../lib/types";
 
 type Props = {
   dirtyCount: number;
   onSave: () => void;
   saving: boolean;
+  importing: boolean;
+  backendOk: boolean | null;
   onOpenFiles: () => void;
   onOpenFolder: () => void;
   onOpenGpx: () => void;
@@ -24,6 +27,8 @@ export const Header = memo(function Header({
   dirtyCount,
   onSave,
   saving,
+  importing,
+  backendOk,
   onOpenFiles,
   onOpenFolder,
   onOpenGpx,
@@ -38,7 +43,16 @@ export const Header = memo(function Header({
   onRedo,
   onOpenShortcutHelp,
 }: Props) {
-  const canSave = dirtyCount > 0 && !saving;
+  const desktop = isTauri();
+  const canSave = desktop && dirtyCount > 0 && !saving && !importing && backendOk === true;
+  const desktopHint = "데스크톱 앱에서 사용할 수 있습니다";
+
+  let saveTitle = "저장할 위치 변경이 없습니다";
+  if (!desktop) saveTitle = desktopHint;
+  else if (backendOk === false) saveTitle = "ExifTool을 설치한 뒤 다시 실행하세요";
+  else if (saving) saveTitle = "저장 중…";
+  else if (importing) saveTitle = "사진을 가져오는 중…";
+  else if (canSave) saveTitle = `변경된 사진 ${dirtyCount}장에 저장 (⌘S)`;
 
   return (
     <header
@@ -50,19 +64,15 @@ export const Header = memo(function Header({
         data-testid="pom-brand"
         className="flex shrink-0 items-center gap-2 pr-0.5 select-none"
       >
-        <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[4px] border border-[var(--pom-accent)]/45 bg-[var(--pom-accent-soft)] text-[var(--pom-accent-strong)]">
-          <PinIcon />
-        </span>
+        <img src="/pictures-on-map.svg" width="26" height="26" alt="" />
         <h1 className="whitespace-nowrap text-[13px] font-semibold leading-none tracking-[-0.015em] text-[var(--pom-ink-strong)]">
           PicturesOnMap
         </h1>
-        <span className="hidden items-center gap-1.5 border-l border-[var(--pom-line)] pl-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--pom-map-accent-bright)] xl:inline-flex">
-          <span
-            className="h-1.5 w-1.5 rounded-full bg-[var(--pom-map-accent)]"
-            aria-hidden
-          />
-          MAP
-        </span>
+        {!desktop && (
+          <span className="whitespace-nowrap border-l border-[var(--pom-line)] pl-2 text-[11px] text-[var(--pom-map-accent-bright)]">
+            미리보기
+          </span>
+        )}
       </div>
 
       {/* Recessed dark Lightroom Address Search */}
@@ -71,20 +81,22 @@ export const Header = memo(function Header({
       {/* Right-aligned compact desktop toolbars */}
       <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5 lg:flex-nowrap lg:gap-2">
         {/* Import & Geotag tools */}
-        <div className="flex h-[28px] items-stretch overflow-hidden rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] divide-x divide-[var(--pom-seam)]">
+        <div className="flex h-[28px] items-stretch overflow-hidden [&_button:disabled]:opacity-45 rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] divide-x divide-[var(--pom-seam)]">
           <button
             type="button"
+            disabled={!desktop || importing}
             onClick={onOpenFiles}
             className="whitespace-nowrap px-2 text-[12px] font-medium text-[var(--pom-ink)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)] lg:px-2.5"
-            title="파일 열기"
+            title={desktop ? "파일 열기" : desktopHint}
           >
             열기
           </button>
           <button
             type="button"
+            disabled={!desktop || importing}
             onClick={onOpenFolder}
             className="whitespace-nowrap px-2 text-[12px] font-medium text-[var(--pom-ink)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)] lg:px-2.5"
-            title="폴더 열기"
+            title={desktop ? "폴더 열기" : desktopHint}
           >
             폴더
           </button>
@@ -98,6 +110,7 @@ export const Header = memo(function Header({
           </button>
           <button
             type="button"
+            disabled={!desktop || importing}
             onClick={onOpenGpx}
             aria-pressed={gpxActive}
             className={`whitespace-nowrap px-2 text-[12px] transition lg:px-2.5 ${
@@ -105,7 +118,7 @@ export const Header = memo(function Header({
                 ? "bg-[var(--pom-accent-soft)] font-medium text-[var(--pom-accent-strong)]"
                 : "text-[var(--pom-muted)] hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)]"
             }`}
-            title="GPX 트랙 맞추기"
+            title={desktop ? "GPX 트랙 맞추기" : desktopHint}
           >
             GPX
           </button>
@@ -134,7 +147,7 @@ export const Header = memo(function Header({
             }`}
             aria-hidden
           />
-          mtime 보존
+          수정 시각 보존
         </button>
 
         {/* Undo / Redo / Shortcut Help */}
@@ -177,14 +190,10 @@ export const Header = memo(function Header({
           disabled={!canSave}
           className={`inline-flex h-[28px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2.5 text-[12px] font-semibold transition lg:px-3 ${
             canSave
-              ? "border-[#4b9cf5]/50 bg-[var(--pom-accent)] text-white shadow-[0_1px_2px_rgba(0,0,0,0.4)] hover:bg-[var(--pom-accent-strong)] active:bg-[var(--pom-accent-pressed)]"
-              : "cursor-not-allowed border-[var(--pom-line)] bg-[var(--pom-surface)] text-[var(--pom-subtle)] opacity-60"
+              ? "pom-primary border-[#4b9cf5]/50"
+              : "cursor-not-allowed border-[var(--pom-line)] bg-[var(--pom-surface)] text-[var(--pom-subtle)]"
           }`}
-          title={
-            canSave
-              ? `변경된 ${dirtyCount}장 파일에 저장 (⌘S)`
-              : "저장할 위치 변경이 없습니다"
-          }
+          title={saveTitle}
         >
           <span>GPS 저장</span>
           {dirtyCount > 0 && (
@@ -198,7 +207,7 @@ export const Header = memo(function Header({
               {dirtyCount}
             </span>
           )}
-          <PinIcon />
+          <SaveIcon />
         </button>
       </div>
     </header>
@@ -243,15 +252,15 @@ function RedoIcon() {
   );
 }
 
-function PinIcon() {
+function SaveIcon() {
   return (
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden>
       <path
-        d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"
+        d="M4 3h12l5 5v13H3V3h1Zm3 0v7h9V3M7 21v-7h10v7"
         stroke="currentColor"
         strokeWidth="2"
+        strokeLinejoin="round"
       />
-      <circle cx="12" cy="10" r="2.5" fill="currentColor" />
     </svg>
   );
 }

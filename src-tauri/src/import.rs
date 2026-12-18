@@ -75,9 +75,10 @@ where
     on_progress(0, total);
 
     let mut meta_map: HashMap<String, exif_tool::ExifMeta> = HashMap::with_capacity(total);
-    for chunk in paths.chunks(200) {
-        if let Ok(batch) = exif_tool::read_meta_batch(chunk) {
-            meta_map.extend(batch);
+    if exif_tool::exiftool_available() {
+        // A failed batch must not make existing GPS data look absent.
+        for chunk in paths.chunks(200) {
+            meta_map.extend(exif_tool::read_meta_batch(chunk)?);
         }
     }
 

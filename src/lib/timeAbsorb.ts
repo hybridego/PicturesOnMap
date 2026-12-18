@@ -1,3 +1,4 @@
+import { wrapLon } from "./markerLayout";
 import { parseOffsetMinutes, parseWallClock } from "./time";
 import type { AbsorbProposal, GpsPoint, Photo } from "./types";
 
@@ -14,7 +15,10 @@ function interpolateGps(
 ): GpsPoint {
   const span = Math.max(1, t1 - t0);
   const u = Math.min(1, Math.max(0, (t - t0) / span));
-  return { lat: lerp(g0.lat, g1.lat, u), lon: lerp(g0.lon, g1.lon, u) };
+  return {
+    lat: lerp(g0.lat, g1.lat, u),
+    lon: wrapLon(g0.lon + wrapLon(g1.lon - g0.lon) * u),
+  };
 }
 
 function formatGap(seconds: number) {
@@ -136,15 +140,19 @@ export function proposeTimeAbsorb(
 
   const donorsWall: TimedDonor[] = [];
   const donorsUtc: TimedDonor[] = [];
+  const donorsWithoutOffset: TimedDonor[] = [];
   const targets: Array<{ photo: Photo; wall: number }> = [];
 
   for (const p of photos) {
-    const wall = p.takenAtSec !== undefined ? p.takenAtSec : parseWallClock(p.takenAt);
+    const wall =
+      p.takenAtSec !== undefined ? p.takenAtSec : parseWallClock(p.takenAt);
     if (wall === null) continue;
     if (p.gps) {
       donorsWall.push({ photo: p, t: wall, gps: p.gps });
-      if (p.takenOffset) {
-        const offsetMin = parseOffsetMinutes(p.takenOffset) ?? 0;
+      const offsetMin = parseOffsetMinutes(p.takenOffset);
+      if (offsetMin === null) {
+        donorsWithoutOffset.push({ photo: p, t: wall, gps: p.gps });
+      } else {
         donorsUtc.push({
           photo: p,
           t: wall - offsetMin * 60,
@@ -159,13 +167,14 @@ export function proposeTimeAbsorb(
   if (donorsWall.length === 0 || targets.length === 0) return [];
 
   donorsWall.sort((a, b) => a.t - b.t);
+  donorsWithoutOffset.sort((a, b) => a.t - b.t);
   donorsUtc.sort((a, b) => a.t - b.t);
 
   const out: AbsorbProposal[] = [];
 
   for (const { photo: target, wall } of targets) {
-    if (target.takenOffset && donorsUtc.length > 0) {
-      const offsetMin = parseOffsetMinutes(target.takenOffset) ?? 0;
+    const offsetMin = parseOffsetMinutes(target.takenOffset);
+    if (offsetMin !== null && donorsUtc.length > 0) {
       const targetUtc = wall - offsetMin * 60 + clockShiftSeconds;
       const proposal = matchTarget(target, targetUtc, donorsUtc, windowSec);
       if (proposal) {
@@ -175,7 +184,9 @@ export function proposeTimeAbsorb(
     }
 
     const targetWall = wall + clockShiftSeconds;
-    const proposal = matchTarget(target, targetWall, donorsWall, windowSec);
+    // Never retry a known UTC mismatch as if both cameras used the same zone.
+    const candidates = offsetMin === null ? donorsWall : donorsWithoutOffset;
+    const proposal = matchTarget(target, targetWall, candidates, windowSec);
     if (proposal) {
       out.push(proposal);
     }
@@ -189,7 +200,8 @@ export function breadcrumbCoords(photos: Photo[]): GpsPoint[] {
   const timed: Array<{ gps: GpsPoint; t: number }> = [];
   for (const p of photos) {
     if (!p.gps) continue;
-    const t = p.takenAtSec !== undefined ? p.takenAtSec : parseWallClock(p.takenAt);
+    const t =
+      p.takenAtSec !== undefined ? p.takenAtSec : parseWallClock(p.takenAt);
     if (t !== null) {
       timed.push({ gps: p.gps, t });
     }

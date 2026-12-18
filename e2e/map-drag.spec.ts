@@ -155,6 +155,21 @@ test("filmstrip → map drag places photo without prior selection", async ({ pag
   await assertAlive(page);
 });
 
+test("WKWebView drag works when buttons is zero from pointerdown", async ({ page }) => {
+  await setup(page);
+  const item = thumb(page, 1);
+  const start = await center(item);
+  const init = {
+    bubbles: true, button: 0, buttons: 0, pointerId: 17, pointerType: "mouse", isPrimary: true,
+  };
+  await item.dispatchEvent("pointerdown", { ...init, clientX: start.x, clientY: start.y });
+  for (const type of ["pointermove", "pointerup"]) {
+    await item.dispatchEvent(type, { ...init, clientX: 510, clientY: 340 });
+  }
+  await expect(pins(page)).toHaveCount(1);
+  await assertAlive(page);
+});
+
 test("dragging a placed pin moves it (repeatedly, no snap-back, no wedge)", async ({ page }) => {
   await setup(page);
   await drag(page, (await center(thumb(page, 0))).valueOf(), { x: 520, y: 360 });
@@ -240,6 +255,22 @@ test("multi-selected drag places all at one spot → single cluster badge", asyn
   await drag(page, await center(thumb(page, 2)), { x: 600, y: 380 });
   await expect(page.locator(".pom-cluster-badge")).toHaveText("2");
   await expect(page.locator('[data-pom-badge="unsaved"]')).toHaveCount(2);
+  await assertAlive(page);
+});
+
+test("selecting a map cluster reveals every filtered member, including the lead", async ({ page }) => {
+  await setup(page);
+  await thumb(page, 0).click();
+  await page.keyboard.press(`${MOD}+a`);
+  await page.mouse.click(470, 300);
+  const search = page.getByRole("textbox", { name: "파일명 필터" });
+  for (const name of ["demo-1", "demo-2", "demo-3"]) {
+    await search.fill(name);
+    await expect(page.getByTestId("film-thumb")).toHaveCount(1);
+    await page.locator(".pom-cluster-shell").click();
+    await expect(search).toHaveValue("");
+    await expect(page.locator('[data-testid="film-thumb"][aria-pressed="true"]')).toHaveCount(3);
+  }
   await assertAlive(page);
 });
 

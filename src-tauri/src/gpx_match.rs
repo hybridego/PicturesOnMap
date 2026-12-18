@@ -89,16 +89,19 @@ pub fn parse_offset_seconds(s: &str) -> Option<i32> {
         let stripped = s.strip_prefix('-')?;
         (-1, stripped)
     };
+    if !rest.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+        return None;
+    }
     let parts: Vec<&str> = rest.split(':').collect();
     let (hours, minutes) = match parts.as_slice() {
-        [h, m] => (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?),
+        [h, m] if h.len() <= 2 && m.len() == 2 => (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?),
         [hm] if hm.len() == 4 => {
             (hm[0..2].parse::<i32>().ok()?, hm[2..4].parse::<i32>().ok()?)
         }
         [h] if h.len() <= 2 => (h.parse::<i32>().ok()?, 0),
         _ => return None,
     };
-    if hours > 24 || minutes >= 60 {
+    if hours >= 24 || minutes >= 60 {
         return None;
     }
     Some(sign * (hours * 3600 + minutes * 60))
@@ -132,7 +135,7 @@ pub fn parse_photo_utc(
     let local_dt = offset.from_local_datetime(&naive).single()?;
     let utc_timestamp = local_dt.with_timezone(&Utc).timestamp();
 
-    Some(utc_timestamp + options.clock_shift_seconds)
+    utc_timestamp.checked_add(options.clock_shift_seconds)
 }
 
 pub fn load_gpx(path: &Path) -> Result<GpxTrack, String> {
@@ -372,7 +375,9 @@ pub fn match_photos_indexed(
                     (target_utc - t0) as f64 / span
                 };
                 let lat = p0.lat + (p1.lat - p0.lat) * u;
-                let lon = p0.lon + (p1.lon - p0.lon) * u;
+                // Follow the short arc across the antimeridian.
+                let delta_lon = (p1.lon - p0.lon + 180.0).rem_euclid(360.0) - 180.0;
+                let lon = (p0.lon + delta_lon * u + 180.0).rem_euclid(360.0) - 180.0;
                 let delta = (target_utc - t0).abs().min((t1 - target_utc).abs());
                 MatchSuggestion {
                     photo_id: req.photo_id.clone(),
@@ -511,6 +516,10 @@ mod tests {
         let gps = s.gps.as_ref().unwrap();
         assert!((gps.lat - 37.5).abs() < 1e-6);
         assert!((gps.lon - 127.5).abs() < 1e-6);
+
+        let crossing = make_track(vec![(37.0, 179.0, 1000), (38.0, -179.0, 1100)]);
+        let res = match_photos(&crossing, &requests, &options);
+        assert_eq!(res[0].gps.as_ref().unwrap().lon.abs(), 180.0);
     }
 
     #[test]

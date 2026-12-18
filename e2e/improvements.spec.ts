@@ -83,6 +83,13 @@ test("AddressSearch parses decimal, DMS, and map URL without calling Nominatim",
   await expect(listbox).toBeVisible();
   await expect(listbox).toContainText("좌표로 이동: 35.17960, 129.07560");
 
+  await input.fill("https://maps.google.com/maps/place/test/@35,129,15z/data=!3d37.5!4d127.2");
+  await expect(listbox).toContainText("37.50000, 127.20000");
+  await input.fill("https://maps.google.com/?q=35.1%2C129.1");
+  await expect(listbox).toContainText("35.10000, 129.10000");
+  await input.fill("https://www.openstreetmap.org/?mlat=37.5&mlon=127.2#map=12/37/127");
+  await expect(listbox).toContainText("37.50000, 127.20000");
+
   await page.waitForTimeout(550);
   expect(nominatimCalls).toBe(0);
 });
@@ -164,6 +171,9 @@ test("map pin context menu clears direction, reverts to disk, opens pinned Quick
   await thumb(page, 0).click({ button: "right" });
   await page.getByRole("menuitem", { name: "크게 보기" }).click();
   const qv = page.getByRole("dialog", { name: "퀵뷰" });
+  await expect(qv).toBeVisible();
+  await expect(qv).toContainText("Esc로 닫기");
+  await page.keyboard.press("ControlOrMeta+d");
   await expect(qv).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(qv).toBeHidden();

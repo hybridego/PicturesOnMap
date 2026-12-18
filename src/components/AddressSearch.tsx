@@ -28,6 +28,7 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
   const [hasSearched, setHasSearched] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
 
+  const nextSearchAt = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -92,55 +93,68 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
       return;
     }
 
-    const timer = window.setTimeout(async () => {
-      abortRef.current?.abort();
-      const ac = new AbortController();
-      abortRef.current = ac;
-      setLoading(true);
-      setError(null);
-      try {
-        // Nominatim usage policy: identify app, 1 req/s (debounced), no bulk scraping.
-        const url = new URL("https://nominatim.openstreetmap.org/search");
-        url.searchParams.set("q", q);
-        url.searchParams.set("format", "json");
-        url.searchParams.set("limit", "5");
-        url.searchParams.set("addressdetails", "0");
-        const res = await fetch(url.toString(), {
-          signal: ac.signal,
-          headers: {
-            Accept: "application/json",
-          },
-        });
-        if (abortRef.current !== ac) return;
-        if (!res.ok) throw new Error(`검색 실패 (${res.status})`);
-        const data = (await res.json()) as NominatimResult[];
-        if (abortRef.current !== ac) return;
-        const parsed = data.map((d) => ({
-          displayName: d.display_name,
-          lat: Number(d.lat),
-          lon: Number(d.lon),
-        }));
-        setHits(parsed);
-        setHasSearched(true);
-        setActiveIndex(parsed.length > 0 ? 0 : -1);
-        setOpen(true);
-      } catch (e) {
-        if ((e as Error).name === "AbortError" || abortRef.current !== ac) {
-          return;
+    // Drop stale options before a new query can be confirmed with Enter.
+    setHits([]);
+    setHasSearched(false);
+    setActiveIndex(-1);
+    setError(null);
+    setLoading(false);
+    const timer = window.setTimeout(
+      async () => {
+        nextSearchAt.current = Date.now() + 1000;
+        const ac = new AbortController();
+        abortRef.current = ac;
+        setLoading(true);
+        setError(null);
+        try {
+          // Nominatim usage policy: identify app, 1 req/s (debounced), no bulk scraping.
+          const url = new URL("https://nominatim.openstreetmap.org/search");
+          url.searchParams.set("q", q);
+          url.searchParams.set("format", "json");
+          url.searchParams.set("limit", "5");
+          url.searchParams.set("addressdetails", "0");
+          const res = await fetch(url.toString(), {
+            signal: ac.signal,
+            headers: {
+              Accept: "application/json",
+            },
+          });
+          if (abortRef.current !== ac) return;
+          if (!res.ok) throw new Error(`검색 실패 (${res.status})`);
+          const data = (await res.json()) as NominatimResult[];
+          if (abortRef.current !== ac) return;
+          const parsed = data.map((d) => ({
+            displayName: d.display_name,
+            lat: Number(d.lat),
+            lon: Number(d.lon),
+          }));
+          setHits(parsed);
+          setHasSearched(true);
+          setActiveIndex(parsed.length > 0 ? 0 : -1);
+          setOpen(document.activeElement === inputRef.current);
+        } catch (e) {
+          if ((e as Error).name === "AbortError" || abortRef.current !== ac) {
+            return;
+          }
+          setError(e instanceof Error ? e.message : String(e));
+          setHits([]);
+          setHasSearched(true);
+          setActiveIndex(-1);
+          setOpen(document.activeElement === inputRef.current);
+        } finally {
+          if (abortRef.current === ac) {
+            setLoading(false);
+          }
         }
-        setError(e instanceof Error ? e.message : String(e));
-        setHits([]);
-        setHasSearched(true);
-        setActiveIndex(-1);
-        setOpen(true);
-      } finally {
-        if (abortRef.current === ac) {
-          setLoading(false);
-        }
-      }
-    }, 450);
+      },
+      Math.max(450, nextSearchAt.current - Date.now()),
+    );
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
   }, [query, parsedCoordHit]);
 
   const selectHit = useCallback(
@@ -175,6 +189,7 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
     open && (hits.length > 0 || error !== null || (hasSearched && !loading));
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown") {
       if (!showDropdown && hits.length > 0) {
         e.preventDefault();
@@ -218,7 +233,13 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
   };
 
   return (
-    <div ref={boxRef} className="relative w-full">
+    <div
+      ref={boxRef}
+      className="relative w-full"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+    >
       <div className="flex h-[28px] items-center gap-1.5 rounded-[4px] border border-[#3a3a3f] bg-[#161618] px-2.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] transition focus-within:border-[#2680eb] focus-within:ring-2 focus-within:ring-[#2680eb]/45">
         <SearchIcon />
         <input
@@ -243,8 +264,8 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
             if (hits.length > 0 || error || hasSearched) setOpen(true);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="주소·장소 검색"
-          className="min-w-0 flex-1 bg-transparent text-[12px] text-[#e4e4e7] outline-none placeholder:text-[#6e6e76]"
+          placeholder="주소·장소·좌표 검색"
+          className="min-w-0 flex-1 bg-transparent text-[12px] text-[#e4e4e7] outline-none placeholder:text-[var(--pom-subtle)]"
         />
         {loading && (
           <span className="shrink-0 text-[10.5px] text-[#9c9ca4]">
@@ -293,12 +314,14 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
               >
                 <button
                   type="button"
+                  tabIndex={-1}
+                  title={hit.displayName}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => selectHit(hit)}
                   className={`flex w-full items-center gap-2 truncate rounded-[4px] px-2.5 py-1.5 text-left text-[12px] transition ${
                     isActive
-                      ? "bg-[#2680eb] font-medium text-white"
+                      ? "bg-[var(--pom-primary)] font-medium text-white"
                       : "text-[#e4e4e7] hover:bg-[#343438]"
                   }`}
                 >
@@ -308,7 +331,7 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
             );
           })}
           {!parsedCoordHit && (
-            <li className="mt-1 border-t border-[#3a3a3f] px-3 pb-1 pt-1.5 text-[10px] text-[#6e6e76]">
+            <li className="mt-1 border-t border-[#3a3a3f] px-3 pb-1 pt-1.5 text-[10px] text-[var(--pom-subtle)]">
               © OpenStreetMap Nominatim
             </li>
           )}
@@ -328,13 +351,7 @@ function SearchIcon() {
       className="shrink-0 text-[#9c9ca4]"
       aria-hidden
     >
-      <circle
-        cx="11"
-        cy="11"
-        r="6.5"
-        stroke="currentColor"
-        strokeWidth="2"
-      />
+      <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="2" />
       <path
         d="M16.5 16.5 21 21"
         stroke="currentColor"

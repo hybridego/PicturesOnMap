@@ -15,7 +15,16 @@ export function parseWallClock(raw: string | null | undefined): number | null {
   if (!m) return null;
   const [, y, mo, d, h, mi, s] = m.map(Number) as number[];
   const dt = Date.UTC(y, mo - 1, d, h, mi, s);
-  if (Number.isNaN(dt)) return null;
+  const date = new Date(dt);
+  if (
+    date.getUTCFullYear() !== y ||
+    date.getUTCMonth() !== mo - 1 ||
+    date.getUTCDate() !== d ||
+    h > 23 ||
+    mi > 59 ||
+    s > 59
+  )
+    return null;
   return Math.floor(dt / 1000);
 }
 
@@ -31,32 +40,12 @@ export function parseOffsetMinutes(
   if (!s) return null;
   if (s.toUpperCase() === "Z") return 0;
 
-  const sign = s.startsWith("-") ? -1 : s.startsWith("+") ? 1 : null;
-  if (sign === null) return null;
-
-  const rest = s.slice(1);
-  if (rest.includes(":")) {
-    const [hStr, mStr] = rest.split(":");
-    const h = Number(hStr);
-    const m = Number(mStr);
-    if (Number.isNaN(h) || Number.isNaN(m) || h > 24 || m >= 60) return null;
-    return sign * (h * 60 + m);
-  }
-
-  if (rest.length === 4) {
-    const h = Number(rest.slice(0, 2));
-    const m = Number(rest.slice(2, 4));
-    if (Number.isNaN(h) || Number.isNaN(m) || h > 24 || m >= 60) return null;
-    return sign * (h * 60 + m);
-  }
-
-  if (rest.length <= 2) {
-    const h = Number(rest);
-    if (Number.isNaN(h) || h > 24) return null;
-    return sign * h * 60;
-  }
-
-  return null;
+  const match = s.match(/^[+-](\d{1,2})(?::(\d{2}))?$|^[+-](\d{2})(\d{2})$/);
+  if (!match) return null;
+  const hours = Number(match[1] ?? match[3]);
+  const minutes = Number(match[2] ?? match[4] ?? 0);
+  if (hours >= 24 || minutes >= 60) return null;
+  return (s[0] === "-" ? -1 : 1) * (hours * 60 + minutes);
 }
 
 /**

@@ -74,7 +74,7 @@ pub fn prune_cache_dir(cache_dir: &Path, max_files: usize, max_age: Duration) {
     }
 
     if kept.len() > max_files {
-        kept.sort_by(|a, b| a.0.cmp(&b.0));
+        kept.sort_by_key(|entry| entry.0);
         let excess = kept.len() - max_files;
         for (_, path) in kept.into_iter().take(excess) {
             let _ = fs::remove_file(path);

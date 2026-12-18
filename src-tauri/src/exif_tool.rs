@@ -196,6 +196,20 @@ fn run_with_argfile(args: &[String]) -> Result<(String, String), String> {
     run_with_argfile_streaming(args, |_| {})
 }
 
+// ExifTool reads one argument per line. Never split or silently rewrite a file name.
+fn argfile_path(path: &Path) -> Result<String, String> {
+    let name = path
+        .to_str()
+        .ok_or("파일 이름을 UTF-8로 읽을 수 없습니다")?;
+    if name.contains(['\r', '\n']) {
+        return Err("줄바꿈이 포함된 파일 이름은 지원하지 않습니다".into());
+    }
+    if name.starts_with(['-', '#']) || name.starts_with(char::is_whitespace) {
+        return Ok(format!("./{name}"));
+    }
+    Ok(name.to_owned())
+}
+
 fn norm_key(p: &str) -> String {
     p.replace('\\', "/")
 }
@@ -230,7 +244,7 @@ fn split_offset(s: &str) -> (String, Option<String>) {
     let off = if rest == "Z" {
         Some("+00:00".to_string())
     } else if rest.len() >= 6 && (rest.starts_with('+') || rest.starts_with('-')) {
-        Some(rest[..6].to_string())
+        rest.get(..6).map(str::to_owned)
     } else {
         None
     };
@@ -274,7 +288,7 @@ fn meta_from_row(row: &serde_json::Map<String, Value>) -> ExifMeta {
                 if key == "DateTimeOriginal" && taken_offset.is_none() {
                     taken_offset = as_text(row.get("OffsetTimeOriginal"))
                         .filter(|o| o.len() >= 6 && (o.starts_with('+') || o.starts_with('-')))
-                        .map(|o| o[..6].to_string());
+                        .and_then(|o| o.get(..6).map(str::to_owned));
                 }
                 break;
             }
@@ -321,7 +335,7 @@ pub fn read_meta_batch(paths: &[PathBuf]) -> Result<HashMap<String, ExifMeta>, S
     .map(|s| s.to_string())
     .collect();
     for p in paths {
-        args.push(p.to_string_lossy().to_string());
+        args.push(argfile_path(p)?);
     }
     let (stdout, stderr) = run_with_argfile(&args)?;
     let trimmed = stdout.trim();
@@ -353,49 +367,63 @@ pub enum WriteOp {
         lon: f64,
         direction: Option<f64>,
     },
+    Direction(Option<f64>),
     Clear,
 }
 
 fn validate(op: &WriteOp) -> Result<(), String> {
-    if let WriteOp::Set { lat, lon, direction } = op {
-        if !(lat.is_finite() && lon.is_finite() && lat.abs() <= 90.0 && lon.abs() <= 180.0) {
-            return Err("위도/경도 범위가 올바르지 않습니다".into());
-        }
-        if let Some(d) = direction {
-            if !(d.is_finite() && (0.0..360.0).contains(d)) {
-                return Err("촬영 방향은 0–360° 범위여야 합니다".into());
+    let direction = match op {
+        WriteOp::Set {
+            lat,
+            lon,
+            direction,
+        } => {
+            if !(lat.is_finite() && lon.is_finite() && lat.abs() <= 90.0 && lon.abs() <= 180.0) {
+                return Err("위도/경도 범위가 올바르지 않습니다".into());
             }
+            direction
         }
+        WriteOp::Direction(direction) => direction,
+        WriteOp::Clear => return Ok(()),
+    };
+    if direction.is_some_and(|d| !(0.0..360.0).contains(&d)) {
+        return Err("촬영 방향은 0–360° 범위여야 합니다".into());
     }
     Ok(())
 }
 
 fn op_args(op: &WriteOp) -> Vec<String> {
-    match op {
-        WriteOp::Set { lat, lon, direction } => {
-            let mut a = vec![
+    let (mut args, direction) = match op {
+        WriteOp::Clear => return vec!["-GPS:all=".into(), "-XMP-exif:GPS*=".into()],
+        // Keep the original coordinates (including their precision) and altitude intact.
+        WriteOp::Direction(direction) => (Vec::new(), direction),
+        WriteOp::Set {
+            lat,
+            lon,
+            direction,
+        } => (
+            vec![
                 format!("-GPSLatitude={:.7}", lat.abs()),
                 format!("-GPSLatitudeRef={}", if *lat >= 0.0 { "N" } else { "S" }),
                 format!("-GPSLongitude={:.7}", lon.abs()),
                 format!("-GPSLongitudeRef={}", if *lon >= 0.0 { "E" } else { "W" }),
-                // Old altitude no longer matches a moved pin.
                 "-GPSAltitude=".into(),
                 "-GPSAltitudeRef=".into(),
-            ];
-            match direction {
-                Some(d) => {
-                    a.push(format!("-GPSImgDirection={:.2}", d));
-                    a.push("-GPSImgDirectionRef=T".into());
-                }
-                None => {
-                    a.push("-GPSImgDirection=".into());
-                    a.push("-GPSImgDirectionRef=".into());
-                }
-            }
-            a
-        }
-        WriteOp::Clear => vec!["-GPS:all=".into(), "-XMP-exif:GPS*=".into()],
+            ],
+            direction,
+        ),
+    };
+    if let Some(d) = direction {
+        args.push(format!(
+            "-GPSImgDirection={:.2}",
+            (d * 100.0).round() % 36000.0 / 100.0
+        ));
+        args.push("-GPSImgDirectionRef=T".into());
+    } else {
+        args.push("-GPSImgDirection=".into());
+        args.push("-GPSImgDirectionRef=".into());
     }
+    args
 }
 
 /// Write many files in one exiftool process using `-execute` blocks.
@@ -428,6 +456,13 @@ where
             results[i] = Some(Err("파일을 찾을 수 없습니다".into()));
             continue;
         }
+        let filename = match argfile_path(path) {
+            Ok(name) => name,
+            Err(e) => {
+                results[i] = Some(Err(e));
+                continue;
+            }
+        };
         runnable.push(i);
         args.push("-overwrite_original".into());
         if preserve_mtime {
@@ -438,7 +473,7 @@ where
         args.push(format!("##POM-END-{i}##"));
         args.push("-echo4".into());
         args.push(format!("##POM-END-{i}##"));
-        args.push(path.to_string_lossy().to_string());
+        args.push(filename);
         args.push("-execute".into());
     }
 
@@ -685,6 +720,71 @@ mod tests {
         assert!(meta_after.gps.is_none(), "gps must be None after Clear");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn argfile_rejects_multiline_paths() {
+        assert!(argfile_path(Path::new("first\nsecond.jpg")).is_err());
+        assert!(argfile_path(Path::new("first\rsecond.jpg")).is_err());
+        assert_eq!(
+            argfile_path(Path::new("-photo.jpg")).unwrap(),
+            "./-photo.jpg"
+        );
+    }
+
+    #[test]
+    fn direction_edits_preserve_altitude_until_the_pin_moves() {
+        let Some(bin) = exiftool_bin() else { return };
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/bridge.jpg");
+        let file = std::env::temp_dir().join(format!("pom-{}.jpg", uuid::Uuid::new_v4()));
+        std::fs::copy(src, &file).unwrap();
+        let set = WriteOp::Set {
+            lat: 37.5,
+            lon: 127.0,
+            direction: None,
+        };
+        let write = |op| {
+            write_batch(&[(file.clone(), op)], true)
+                .pop()
+                .unwrap()
+                .unwrap()
+        };
+        let altitude = || {
+            base_command(bin)
+                .args(["-s3", "-n", "-GPSAltitude"])
+                .arg(&file)
+                .output()
+                .unwrap()
+                .stdout
+        };
+        write(set);
+        assert!(base_command(bin)
+            .args([
+                "-overwrite_original",
+                "-GPSAltitude=123",
+                "-GPSAltitudeRef=0"
+            ])
+            .arg(&file)
+            .output()
+            .unwrap()
+            .status
+            .success());
+
+        for bearing in [Some(123.45), None] {
+            write(WriteOp::Direction(bearing));
+            let meta = read_meta_batch(std::slice::from_ref(&file)).unwrap();
+            let photo = &meta[&meta_key(&file)];
+            assert_eq!(photo.direction, bearing);
+            assert_eq!(photo.gps.as_ref().unwrap().lat, 37.5);
+            assert_eq!(String::from_utf8(altitude()).unwrap().trim(), "123");
+        }
+        write(WriteOp::Set {
+            lat: 37.6,
+            lon: 127.1,
+            direction: None,
+        });
+        assert!(altitude().is_empty());
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]

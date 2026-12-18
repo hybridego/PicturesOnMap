@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { Modal } from "./Modal";
+import { useState } from "react";
 import type { AbsorbProposal } from "../lib/types";
 
 type Props = {
@@ -30,30 +31,9 @@ export function AbsorbDialog({
     Math.abs(clockShiftSeconds) % 60,
   );
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-
   return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/62 p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="absorb-dialog-title"
-        className="pom-pop-in flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-[6px] border border-[#3a3a3f] bg-[#2b2b2e] text-[#e4e4e7] shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
-      >
+    <Modal labelledBy="absorb-dialog-title" onDismiss={onCancel}>
+      <div className="pom-pop-in flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-[6px] border border-[#3a3a3f] bg-[#2b2b2e] text-[#e4e4e7] shadow-[0_24px_64px_rgba(0,0,0,0.65)]">
         <div className="shrink-0 border-b border-[#111113] bg-[#242426] px-4 py-3.5">
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -64,8 +44,8 @@ export function AbsorbDialog({
                 스마트폰 위치 흡수
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-[#9c9ca4]">
-                GPS 있는 사진(폰)의 시각으로, GPS 없는 사진에 좌표를 제안합니다.
-                확인 후에만 세션에 적용됩니다.
+                촬영 시각이 가까운 사진에서 위치를 가져옵니다. 이미 위치가 있는
+                사진은 그대로 둡니다.
               </p>
             </div>
             <button
@@ -82,7 +62,7 @@ export function AbsorbDialog({
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#3a3a3f]/80 pt-3 text-xs text-[#e4e4e7]">
             <label className="flex items-center gap-1.5">
               <span className="text-[11px] font-medium text-[#9c9ca4]">
-                시간 창
+                허용 간격
               </span>
               <input
                 type="number"
@@ -90,7 +70,12 @@ export function AbsorbDialog({
                 max={120}
                 value={windowMinutes}
                 onChange={(e) =>
-                  onWindowMinutes(Math.max(1, Number(e.target.value) || 5))
+                  onWindowMinutes(
+                    Math.min(
+                      120,
+                      Math.max(1, Math.trunc(Number(e.target.value))),
+                    ),
+                  )
                 }
                 className="h-[26px] w-14 rounded-[4px] border border-[#3a3a3f] bg-[#161618] px-2 text-center text-xs tabular-nums text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45"
               />
@@ -122,7 +107,10 @@ export function AbsorbDialog({
                   max={1440}
                   value={shiftMin}
                   onChange={(e) => {
-                    const val = Math.max(0, Number(e.target.value) || 0);
+                    const val = Math.min(
+                      1440,
+                      Math.max(0, Math.trunc(Number(e.target.value))),
+                    );
                     setShiftMin(val);
                     onClockShiftChange?.(
                       (shiftSign === "-" ? -1 : 1) * (val * 60 + shiftSec),
@@ -141,7 +129,7 @@ export function AbsorbDialog({
                   onChange={(e) => {
                     const val = Math.min(
                       59,
-                      Math.max(0, Number(e.target.value) || 0),
+                      Math.max(0, Math.trunc(Number(e.target.value))),
                     );
                     setShiftSec(val);
                     onClockShiftChange?.(
@@ -159,8 +147,10 @@ export function AbsorbDialog({
         <div className="pom-scroll min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {proposals.length === 0 ? (
             <p className="py-8 text-center text-xs leading-relaxed text-[#9c9ca4]">
-              제안할 항목이 없습니다. GPS 있는 사진과 시각이 있는 미배치 사진이
-              같은 창 안에 있어야 합니다.
+              촬영 시각이 맞는 사진이 없습니다.
+              <br />
+              위치가 기록된 사진과 미배치 사진을 함께 열거나 허용 간격을 늘려
+              보세요.
             </p>
           ) : (
             <ul className="space-y-1.5">
@@ -174,7 +164,7 @@ export function AbsorbDialog({
                       <p className="truncate text-[12.5px] font-medium text-[#f4f4f6]">
                         {p.photoName}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-[#9c9ca4]">
+                      <p className="mt-0.5 break-all text-[11px] text-[#9c9ca4]">
                         {p.message}
                       </p>
                     </div>
@@ -215,6 +205,6 @@ export function AbsorbDialog({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

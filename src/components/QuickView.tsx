@@ -14,18 +14,6 @@ export function QuickView({ photo, open, onClose }: Props) {
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
-    if (!open || !onClose) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  useEffect(() => {
     if (!open || !photo) {
       setResolvedSrc(null);
       setImgError(false);
@@ -73,6 +61,7 @@ export function QuickView({ photo, open, onClose }: Props) {
       className={`${onClose ? "pointer-events-auto" : "pointer-events-none"} fixed inset-0 z-50 grid place-items-center bg-black/78 p-4`}
       role="dialog"
       aria-label="퀵뷰"
+      aria-modal={!!onClose}
       onClick={
         onClose
           ? (e) => {
@@ -98,7 +87,7 @@ export function QuickView({ photo, open, onClose }: Props) {
             )}
             <span
               className={`shrink-0 font-mono text-[11px] tabular-nums ${
-                photo.gps ? "text-[#f5ad38]" : "text-[#6e6e76]"
+                photo.gps ? "text-[#f5ad38]" : "text-[var(--pom-muted)]"
               }`}
             >
               {photo.gps
@@ -113,12 +102,13 @@ export function QuickView({ photo, open, onClose }: Props) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <span className="hidden text-[10.5px] text-[#6e6e76] sm:inline">
-              스페이스를 떼면 닫힙니다
+            <span className="hidden text-[10.5px] text-[var(--pom-muted)] sm:inline">
+              {onClose ? "Esc로 닫기" : "Space를 떼면 닫힙니다"}
             </span>
             {onClose && (
               <button
                 type="button"
+                autoFocus
                 onClick={onClose}
                 className="grid h-6 w-6 place-items-center rounded-[4px] text-xs text-[#9c9ca4] transition hover:bg-[#3f3f45] hover:text-[#f4f4f6]"
                 title="닫기 (Esc)"

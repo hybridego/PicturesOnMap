@@ -113,6 +113,7 @@ const CLUSTER_DRAG_THRESHOLD_PX = 5;
 
 type ClusterDragSession = {
   pointerId: number;
+  initialButtons: number;
   clusterEl: HTMLElement;
   shellEl: HTMLElement | null;
   prevZIndex: string;
@@ -532,6 +533,7 @@ export function MapViewFallback({
 
       clusterDragRef.current = {
         pointerId: ev.pointerId,
+        initialButtons: ev.buttons,
         clusterEl,
         shellEl: clusterEl.querySelector<HTMLElement>(".pom-cluster-shell"),
         prevZIndex: clusterEl.style.zIndex,
@@ -592,7 +594,8 @@ export function MapViewFallback({
     const onClusterPointerMove = (ev: PointerEvent) => {
       const sess = clusterDragRef.current;
       if (!sess || ev.pointerId !== sess.pointerId) return;
-      if (ev.pointerType === "mouse" && ev.buttons === 0) {
+      // Some WKWebView inputs report zero buttons even on pointerdown.
+      if (sess.initialButtons !== 0 && ev.pointerType === "mouse" && ev.buttons === 0) {
         cancelClusterDrag();
         return;
       }

@@ -89,6 +89,7 @@ export async function writeGpsBatch(
   items: Array<{
     path: string;
     clear?: boolean;
+    directionOnly?: boolean;
     lat?: number | null;
     lon?: number | null;
     direction?: number | null;
@@ -99,6 +100,7 @@ export async function writeGpsBatch(
     items: items.map((i) => ({
       path: i.path,
       clear: !!i.clear,
+      directionOnly: !!i.directionOnly,
       lat: i.clear ? null : i.lat,
       lon: i.clear ? null : i.lon,
       direction: i.clear ? null : (i.direction ?? null),

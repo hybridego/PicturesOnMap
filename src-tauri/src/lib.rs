@@ -23,6 +23,8 @@ struct WriteItem {
     /// When true, strip GPS from the file instead of writing coordinates.
     #[serde(default)]
     clear: bool,
+    #[serde(default)]
+    direction_only: bool,
     lat: Option<f64>,
     lon: Option<f64>,
     #[serde(default)]
@@ -140,6 +142,12 @@ async fn write_gps_batch(
         for (i, item) in items.iter().enumerate() {
             if item.clear {
                 jobs.push((PathBuf::from(&item.path), exif_tool::WriteOp::Clear));
+                job_indices.push(i);
+            } else if item.direction_only {
+                jobs.push((
+                    PathBuf::from(&item.path),
+                    exif_tool::WriteOp::Direction(item.direction),
+                ));
                 job_indices.push(i);
             } else {
                 match (item.lat, item.lon) {

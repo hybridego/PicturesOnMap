@@ -28,10 +28,13 @@
   /* Neutral light ink hierarchy */
   --pom-ink-strong: #f4f4f6;
   --pom-ink: #e4e4e7;
-  --pom-muted: #9c9ca4;
-  --pom-subtle: #6e6e76;
+  --pom-muted: #b2b3bd;
+  --pom-subtle: #9c9da8;
 
   /* UI Primary CTA & Focus — Adobe Spectrum Blue */
+  --pom-link: #85beff;
+  --pom-primary: #1769c9;
+  --pom-primary-hover: #1c73d4;
   --pom-accent: #2680eb;
   --pom-accent-strong: #378ef0;
   --pom-accent-pressed: #1473e6;
@@ -74,19 +77,34 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-button,
-input,
-select {
-  font: inherit;
+/* Tailwind preflight inherits fonts. Keep size, weight and leading utilities intact. */
+@layer components {
+  .pom-primary {
+    background: var(--pom-primary);
+    color: white;
+    border-radius: 5px;
+    font-weight: 600;
+    transition: background-color 150ms ease-out;
+  }
+
+  .pom-primary:enabled:hover { background: var(--pom-primary-hover); }
+  .pom-primary:enabled:active { background: #1256aa; }
+  .pom-primary:disabled { opacity: 0.55; cursor: not-allowed; }
 }
+
+button:enabled { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+input { caret-color: var(--pom-link); }
+::selection { background: var(--pom-primary); color: white; }
+
 
 button:focus-visible,
 [role="button"]:focus-visible,
 select:focus-visible,
 input:not([type="text"]):not([type="search"]):focus-visible,
 a:focus-visible {
-  outline: 2px solid var(--pom-accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--pom-link);
+  outline-offset: -2px;
 }
 
 @keyframes pom-fade-up {
@@ -144,10 +162,10 @@ a:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pom-fade-up,
-  .pom-pop-in,
-  .pom-drop-ring::before {
-    animation: none !important;
+  *, *::before, *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
   }
 }
 
@@ -500,8 +518,13 @@ a:focus-visible {
   -webkit-tap-highlight-color: transparent;
 }
 
+[data-testid="pom-filmstrip-dock"] input {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 [data-testid="pom-filmstrip-dock"]::selection,
-[data-testid="pom-filmstrip-dock"] *::selection,
+[data-testid="pom-filmstrip-dock"] *:not(input)::selection,
 .pom-film-thumb::selection,
 .pom-film-thumb *::selection,
 .pom-film-thumb img::selection {

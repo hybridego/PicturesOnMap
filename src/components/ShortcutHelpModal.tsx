@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { Modal } from "./Modal";
 
 type Props = {
   open: boolean;
@@ -34,7 +34,7 @@ const SECTIONS: ShortcutSection[] = [
     items: [
       {
         keys: ["지도 클릭"],
-        desc: "선택한 미배치 사진(들) 해당 위치에 일괄 배치",
+        desc: "선택한 미배치 사진을 한곳에 배치",
       },
       {
         keys: ["필름 드래그"],
@@ -57,38 +57,18 @@ const SECTIONS: ShortcutSection[] = [
     items: [
       { keys: ["⌘Z", "Ctrl+Z"], desc: "실행 취소 (Undo)" },
       { keys: ["⇧⌘Z", "Ctrl+Shift+Z", "Ctrl+Y"], desc: "다시 실행 (Redo)" },
-      { keys: ["⌘S", "Ctrl+S"], desc: "변경된 GPS 파일에 저장" },
+      { keys: ["⌘S", "Ctrl+S"], desc: "원본 사진에 GPS 정보 저장" },
       { keys: ["?"], desc: "단축키 안내 열기 / 닫기" },
     ],
   },
 ];
 
 export function ShortcutHelpModal({ open, onClose }: Props) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/62 p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <Modal labelledBy="shortcut-help-title" onDismiss={onClose}>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="shortcut-help-title"
         className="pom-pop-in flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-[6px] border border-[#3a3a3f] bg-[#2b2b2e] text-[#e4e4e7] shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[#111113] bg-[#242426] px-4 py-3">
@@ -150,12 +130,12 @@ export function ShortcutHelpModal({ open, onClose }: Props) {
           <button
             type="button"
             onClick={onClose}
-            className="h-[28px] rounded-[4px] bg-[#2680eb] px-4 text-xs font-semibold text-white transition hover:bg-[#378ef0] active:bg-[#1473e6]"
+            className="pom-primary h-[30px] px-4 text-xs"
           >
             닫기
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

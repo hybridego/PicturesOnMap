@@ -34,7 +34,11 @@ function makeDemoSvg(n: number): string {
 
 async function installTauriMock(
   page: Page,
-  opts: { photoCount: number; placedIndices?: number[] },
+  opts: {
+    photoCount: number;
+    placedIndices?: number[];
+    offsets?: (string | null)[];
+  },
 ) {
   const placedSet = new Set(opts.placedIndices ?? [1, 2, 3]);
   const photos = Array.from({ length: opts.photoCount }, (_, idx) => {
@@ -53,7 +57,7 @@ async function installTauriMock(
         : null,
       direction: null,
       takenAt: `2025:05:10 10:${String(n % 60).padStart(2, "0")}:00`,
-      takenOffset: "+09:00",
+      takenOffset: opts.offsets ? opts.offsets[idx] : "+09:00",
       thumbPath: makeDemoSvg(n),
       thumbError: null,
     };
@@ -75,6 +79,10 @@ async function installTauriMock(
   await page.addInitScript(
     ({ photos, mockGpxTrack }) => {
       let cbSeq = 1;
+      let trackSequence = 0;
+      Object.assign(window, {
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+      });
       const callbacks = new Map<number, unknown>();
       (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
         metadata: {
@@ -108,7 +116,13 @@ async function installTauriMock(
             return ["/mock/samples"];
           }
           if (cmd === "load_gpx_track") {
-            return mockGpxTrack;
+            return { ...mockGpxTrack, trackId: String(++trackSequence) };
+          }
+          if (cmd === "write_gps_batch") {
+            const items = args?.items as { path: string; clear: boolean }[];
+            return items.map(({ path, clear }, i) => ({
+              path, ok: clear && i === 0, error: i === 0 ? null : "쓰기 권한 없음",
+            }));
           }
           if (cmd === "match_gpx") {
             const reqs = (args?.photos as Array<{ photoId: string }> | undefined) ?? [];
@@ -720,4 +734,85 @@ test.describe("Full-width responsive & height-resizable Filmstrip", () => {
     const afterResetReload = await boxOf(page.getByTestId("film-thumb").first());
     expect(Math.abs(afterResetReload.height - 88)).toBeLessThanOrEqual(2);
   });
+});
+
+test("GPX apply follows the current selection, settings and track only", async ({ page }) => {
+  await installTauriMock(page, { photoCount: 3, placedIndices: [] });
+  await page.goto("/?map=leaflet");
+  await page.getByRole("button", { name: "샘플 불러오기" }).click();
+  await page.getByTestId("film-thumb").first().click();
+  const open = page.getByRole("button", { name: "GPX", exact: true });
+  await open.click();
+  const panel = page.getByTestId("pom-gpx-panel");
+  const apply = panel.getByRole("button", { name: /적용/ });
+  await expect(apply).toBeEnabled();
+  await panel.getByLabel("카메라 시간대").selectOption("-240");
+  await expect(apply).toBeDisabled();
+  await expect(apply).toBeEnabled();
+  await page.getByTestId("pom-clear-selection").click();
+  await expect(apply).toBeDisabled();
+  await expect(panel.getByRole("status")).toContainText("사진을 선택");
+  await panel.getByLabel("대상").selectOption("all");
+  await expect(apply).toHaveText("적용 (2)");
+  await open.click();
+  await expect(apply).toBeDisabled();
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  await expect(page.locator('[data-pom-badge="unsaved"]')).toHaveCount(2);
+});
+
+test("filtering does not leave hidden photos selected or carry over to a new session", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 640 });
+  await page.goto("/?map=leaflet");
+  await page.getByRole("button", { name: "샘플 불러오기" }).click();
+  const search = page.getByRole("textbox", { name: "파일명 필터" });
+  await search.fill("demo-2");
+  await expect(page.getByTestId("pom-clear-selection")).toHaveCount(0);
+  await page.mouse.click(400, 280);
+  await expect(page.getByTestId("pom-fit-all")).toBeDisabled();
+  await page.getByTestId("pom-clear-all").click();
+  await page.getByRole("button", { name: "샘플 불러오기" }).click();
+  await expect(search).toHaveValue("");
+  await expect(page.getByTestId("film-thumb")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: /GPS 저장/ })).toBeDisabled();
+});
+
+test("saving reconciles partial failures and keeps only failed photos dirty", async ({ page }) => {
+  await installTauriMock(page, { photoCount: 2 });
+  await page.goto("/?map=leaflet");
+  await page.getByRole("button", { name: "샘플 불러오기" }).click();
+  await expect(page.getByTestId("film-thumb")).toHaveCount(2);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await expect(page.locator('[data-pom-badge="unsaved"]')).toHaveCount(2);
+  const save = page.getByRole("button", { name: /GPS 저장/ });
+  await save.click();
+  const dialog = page.getByRole("dialog", { name: "GPS 저장" });
+  await expect(dialog).toContainText("저장 성공 1장 · 실패 1장");
+  await expect(dialog).toContainText("photo-02.jpg");
+  await expect(dialog).toContainText("쓰기 권한 없음");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByTestId("pom-filter-unsaved").click();
+  await expect(page.getByTestId("film-thumb")).toHaveCount(1);
+  await expect(page.getByTestId("film-thumb")).toHaveAccessibleName(/photo-02/);
+  await save.click();
+  await expect(dialog).toContainText("저장 성공 1장 · 실패 0장");
+  await dialog.getByRole("button", { name: "닫기" }).click();
+  await expect(save).toBeDisabled();
+});
+
+test("time absorption distinguishes equal local times in different zones", async ({ page }) => {
+  await installTauriMock(page, {
+    photoCount: 3, placedIndices: [1], offsets: ["+09:00", "+00:00", null],
+  });
+  await page.goto("/?map=leaflet");
+  await page.getByRole("button", { name: "샘플 불러오기" }).click();
+  await expect(page.getByTestId("film-thumb")).toHaveCount(3);
+  await page.getByRole("button", { name: "위치흡수" }).click();
+  const dialog = page.getByRole("dialog", { name: "스마트폰 위치 흡수" });
+  await expect(dialog).toContainText("photo-03.jpg");
+  await expect(dialog).not.toContainText("photo-02.jpg");
+  await dialog.getByRole("button", { name: "1장 적용" }).click();
+  await expect(page.locator('[data-pom-badge="unsaved"]')).toHaveCount(1);
 });

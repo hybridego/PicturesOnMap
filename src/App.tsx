@@ -26,7 +26,6 @@ import {
   checkBackend,
   isTauri,
   loadGpxTrack,
-  matchGpx,
   pickFolder,
   pickGpx,
   pickPhotosOrFolder,
@@ -40,7 +39,6 @@ import type {
   FitRequest,
   GpsPoint,
   GpxTrack,
-  MatchSuggestion,
   Photo,
 } from "./lib/types";
 
@@ -100,11 +98,6 @@ export default function App() {
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [gpxTrack, setGpxTrack] = useState<GpxTrack | null>(null);
-  const [gpxSuggestions, setGpxSuggestions] = useState<MatchSuggestion[] | null>(
-    null,
-  );
-  const [gpxMatching, setGpxMatching] = useState(false);
-  const gpxMatchSeqRef = useRef(0);
   const [quickViewOpen, setQuickViewOpen] = useState(false);
   const [quickViewPinned, setQuickViewPinned] = useState(false);
   const quickViewPinnedRef = useRef(quickViewPinned);
@@ -149,9 +142,19 @@ export default function App() {
     [photosApi.selectedPhotos],
   );
 
-  const requestReveal = useCallback((id: string, mode: "center" | "nearest") => {
-    setRevealPhotoRequest({ id, mode, nonce: ++revealNonceRef.current });
-  }, []);
+  const requestReveal = useCallback(
+    (target: string | string[], mode: "center" | "nearest") => {
+      const ids = typeof target === "string" ? [target] : target;
+      if (!ids.length) return;
+      const api = apiRef.current;
+      if (api.visiblePhotos.length < api.photos.length) {
+        const visible = new Set(api.visiblePhotos.map((photo) => photo.id));
+        if (ids.some((id) => !visible.has(id))) api.resetFilters();
+      }
+      setRevealPhotoRequest({ id: ids[0], mode, nonce: ++revealNonceRef.current });
+    },
+    [],
+  );
 
   // Reveal the first affected thumbnail after Undo/Redo updates selectedIds.
   useEffect(() => {
@@ -266,7 +269,6 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) {
       setBackendOk(false);
-      setToast("Tauri 셸에서 실행해야 파일·EXIF 기능이 동작합니다.");
       return;
     }
     checkBackend()
@@ -298,6 +300,11 @@ export default function App() {
       try {
         const webview = getCurrentWebview();
         const unlisten = await webview.onDragDropEvent((event) => {
+          if (isModalOpenRef.current || shortcutHelpOpenRef.current || quickViewPinnedRef.current ||
+              apiRef.current.importing) {
+            setIsDraggingOver(false);
+            return;
+          }
           if (event.payload.type === "enter") {
             // Only OS file drags carry paths; in-page drags (filmstrip → map) must not show the import overlay.
             setIsDraggingOver((event.payload.paths?.length ?? 0) > 0);
@@ -313,8 +320,7 @@ export default function App() {
                 void loadGpxTrack(gpxPaths[0])
                   .then((track) => {
                     setGpxTrack(track);
-                    setGpxSuggestions(null);
-                    setToast(`GPX 로드: ${track.pointCount}포인트`);
+                    setToast(`GPX 트랙을 불러왔습니다 · ${track.pointCount}개 지점`);
                   })
                   .catch((e) => {
                     setToast(e instanceof Error ? e.message : String(e));
@@ -371,7 +377,15 @@ export default function App() {
   // Keyboard shortcuts (registered once, reads latest state via ref)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return;
+      if (e.defaultPrevented || e.isComposing || isTypingTarget(e.target)) return;
+      if (quickViewPinnedRef.current) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setQuickViewPinned(false);
+          return;
+        }
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      }
 
       // Ignore general shortcuts while a modal dialog is open
       if (isModalOpenRef.current) return;
@@ -429,7 +443,7 @@ export default function App() {
       // Save GPS: ⌘S / Ctrl+S (preventDefault always to avoid browser save)
       if (mod && !e.shiftKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (api.dirtyCount > 0) {
+        if (api.dirtyCount > 0 && !api.importing && backendOk) {
           void api.saveDirtyGps(settingsRef.current.preserveMtime);
         }
         return;
@@ -484,21 +498,15 @@ export default function App() {
 
       // Quickview: Space press-and-hold
       if (e.code === "Space" && !e.repeat) {
-        if (quickViewPinnedRef.current) return;
+        if (e.target instanceof HTMLButtonElement && !e.target.classList.contains("pom-film-thumb")) return;
         if (api.selectedPhotos.length === 0) return;
         e.preventDefault();
         setQuickViewOpen(true);
         return;
       }
 
-      // Escape: close pinned QuickView first, otherwise clear selection
+      // Escape clears the selection when no overlay is active.
       if (e.key === "Escape") {
-        if (e.defaultPrevented) return;
-        if (quickViewPinnedRef.current) {
-          e.preventDefault();
-          setQuickViewPinned(false);
-          return;
-        }
         if (getPlaceDrag()) return;
         if (api.selectedIds.size > 0) {
           e.preventDefault();
@@ -634,7 +642,7 @@ export default function App() {
     const onBlur = () => setQuickViewOpen(false);
     const onPaste = (e: ClipboardEvent) => {
       if (isTypingTarget(e.target)) return;
-      if (isModalOpenRef.current || shortcutHelpOpenRef.current) return;
+      if (isModalOpenRef.current || shortcutHelpOpenRef.current || quickViewPinnedRef.current) return;
       const text = e.clipboardData?.getData("text/plain");
       if (!text) return;
       const parsed = parseCoordinateInput(text);
@@ -663,7 +671,7 @@ export default function App() {
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("paste", onPaste);
     };
-  }, [handleRedo, handleUndo, requestReveal]);
+  }, [backendOk, handleRedo, handleUndo, requestReveal]);
 
   // Unsaved-changes guard on window close (registered once, reads latest state via ref)
   useEffect(() => {
@@ -675,6 +683,10 @@ export default function App() {
       try {
         const win = getCurrentWindow();
         const unlisten = await win.onCloseRequested(async (event) => {
+          if (apiRef.current.saveProgress?.running) {
+            event.preventDefault();
+            return;
+          }
           const dirty = dirtyCountRef.current;
           if (dirty > 0) {
             event.preventDefault();
@@ -708,30 +720,22 @@ export default function App() {
     };
   }, []);
 
-  const openFiles = useCallback(async () => {
-    const paths = await pickPhotosOrFolder();
-    if (paths) {
-      const loaded = await apiRef.current.importFromPaths(paths);
-      fitToImported(loaded);
-    }
-  }, [fitToImported]);
-
-  const openFolder = useCallback(async () => {
-    const paths = await pickFolder();
-    if (paths) {
-      const loaded = await apiRef.current.importFromPaths(paths);
-      fitToImported(loaded);
-    }
-  }, [fitToImported]);
-
-  const openGpx = useCallback(async () => {
-    const path = await pickGpx();
-    if (!path) return;
+  const openPhotos = useCallback(async (pick: () => Promise<string[] | null>) => {
     try {
+      const paths = await pick();
+      if (paths?.length) fitToImported(await apiRef.current.importFromPaths(paths));
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : String(e));
+    }
+  }, [fitToImported]);
+
+  const handleOpenGpxClick = useCallback(async () => {
+    try {
+      const path = await pickGpx();
+      if (!path) return;
       const track = await loadGpxTrack(path);
       setGpxTrack(track);
-      setGpxSuggestions(null);
-      setToast(`GPX 로드: ${track.pointCount}포인트`);
+      setToast(`GPX 트랙을 불러왔습니다 · ${track.pointCount}개 지점`);
     } catch (e) {
       setToast(e instanceof Error ? e.message : String(e));
     }
@@ -749,16 +753,12 @@ export default function App() {
   }, []);
 
   const handleOpenFilesClick = useCallback(() => {
-    void openFiles();
-  }, [openFiles]);
+    void openPhotos(pickPhotosOrFolder);
+  }, [openPhotos]);
 
   const handleOpenFolderClick = useCallback(() => {
-    void openFolder();
-  }, [openFolder]);
-
-  const handleOpenGpxClick = useCallback(() => {
-    void openGpx();
-  }, [openGpx]);
+    void openPhotos(pickFolder);
+  }, [openPhotos]);
 
   const handleToggleShortcutHelp = useCallback(() => {
     setShortcutHelpOpen((prev) => !prev);
@@ -792,7 +792,7 @@ export default function App() {
   const handleClusterClick = useCallback(
     (ids: string[]) => {
       apiRef.current.selectMany(ids);
-      if (ids.length > 0) requestReveal(ids[0], "center");
+      requestReveal(ids, "center");
     },
     [requestReveal],
   );
@@ -808,7 +808,7 @@ export default function App() {
         .map((p) => ({ id: p.id, gps: p.gps }));
       if (targets.length === 0) return;
       const updates = computeClusterMoveUpdates(targets, to, from);
-      apiRef.current.movePhotos(updates);
+      apiRef.current.applyGpsMap(Object.fromEntries(updates.map((u) => [u.id, u.gps])));
       apiRef.current.selectMany(targets.map((t) => t.id));
     },
     [],
@@ -939,7 +939,7 @@ export default function App() {
           : selected.has(ids[0]);
       if (!alreadyAllSelected) {
         apiRef.current.selectMany(ids);
-        requestReveal(ids[0], "center");
+        requestReveal(ids, "center");
       }
       setPinContextMenu({ x, y, ids });
     },
@@ -1000,18 +1000,21 @@ export default function App() {
       }
       return "사진을 가져오는 중…";
     }
-    if (photosApi.selectedIds.size > 0) {
-      return `선택 ${photosApi.selectedIds.size}장 · 필름→지도 드래그로 배치 · 미배치는 지도 클릭으로도 배치 · 핀 드래그=이동 · ⌥+핀 드래그=방향`;
+    if (photosApi.selectedPhotos.length > 0) {
+      const unplaced = photosApi.selectedPhotos.filter((p) => !p.gps).length;
+      return unplaced
+        ? `지도를 클릭하면 미배치 사진 ${unplaced}장을 놓습니다`
+        : "핀을 끌어 위치 이동 · ⌥/Alt를 누르고 끌어 방향 설정";
     }
     if (photosApi.photos.length) {
-      return "필름→지도 드래그로 바로 배치 · 같은 좌표는 숫자 배지 클러스터 · ⌘⇧C/V · Space · ⌫ 위치 지우기 · 우클릭 메뉴";
+      return "사진을 지도로 끌어 놓거나 사진을 선택한 뒤 지도를 클릭하세요";
     }
     return null;
   }, [
     photosApi.importing,
     photosApi.importProgress,
     photosApi.photos.length,
-    photosApi.selectedIds.size,
+    photosApi.selectedPhotos,
   ]);
 
   const activeToast = photosApi.importError ?? toast;
@@ -1028,7 +1031,7 @@ export default function App() {
       : photosApi.photos.filter((p) => idSet.has(p.id));
     if (targetPhotos.length === 0) return [];
 
-    const lead = targetPhotos[0];
+    const lead = targetPhotos.find((p) => p.id === pinContextMenu.ids[0]) ?? targetPhotos[0];
     const targetIds = targetPhotos.map((p) => p.id);
     const placedIds = targetPhotos.filter((p) => p.gps).map((p) => p.id);
     const dirIds = targetPhotos
@@ -1092,7 +1095,7 @@ export default function App() {
       dividerBefore: true,
       onClick: () => void handleRemoveFromSession(targetIds),
     });
-    if (targetPhotos.length === 1) {
+    if (targetPhotos.length === 1 && isTauri()) {
       items.push({
         label: "Finder에서 보기",
         onClick: () => void handleRevealInFinder(lead.path),
@@ -1119,36 +1122,40 @@ export default function App() {
       className="relative h-full w-full overflow-hidden bg-[var(--pom-bg)]"
     >
       {/* Layer 0: Full-bleed Map Canvas (Leaflet or MapLibre) */}
-      <MapCanvas
-        photos={photosApi.photos}
-        selectedIds={photosApi.selectedIds}
-        baseMap={baseMap}
-        flyToRequest={flyToRequest}
-        fitRequest={fitRequest}
-        fitPadding={fitPadding}
-        zoomRequest={zoomRequest}
-        onZoomBoundsChange={setZoomBounds}
-        onFallbackModeChange={setIsWebglFallback}
-        placing={placing}
-        showBreadcrumb={settings.showBreadcrumb}
-        gpxLine={gpxLine}
-        gpxSegments={gpxSegments}
-        onMapClick={handleMapClick}
-        onClusterClick={handleClusterClick}
-        onClusterMove={handleClusterMove}
-        onPinClick={handlePinClick}
-        onPinMove={handlePinMove}
-        onDropPhotos={handleDropPhotos}
-        onDirectionChange={handleDirectionChange}
-        onPinContextMenu={handlePinContextMenu}
-      />
+      <div inert={quickViewPinned} className="absolute inset-0">
+        <MapCanvas
+          photos={photosApi.photos}
+          selectedIds={photosApi.selectedIds}
+          baseMap={baseMap}
+          flyToRequest={flyToRequest}
+          fitRequest={fitRequest}
+          fitPadding={fitPadding}
+          zoomRequest={zoomRequest}
+          onZoomBoundsChange={setZoomBounds}
+          onFallbackModeChange={setIsWebglFallback}
+          placing={placing}
+          showBreadcrumb={settings.showBreadcrumb}
+          gpxLine={gpxLine}
+          gpxSegments={gpxSegments}
+          onMapClick={handleMapClick}
+          onClusterClick={handleClusterClick}
+          onClusterMove={handleClusterMove}
+          onPinClick={handlePinClick}
+          onPinMove={handlePinMove}
+          onDropPhotos={handleDropPhotos}
+          onDirectionChange={handleDirectionChange}
+          onPinContextMenu={handlePinContextMenu}
+        />
+      </div>
 
       {/* Layer 20: Docked Adobe Lightroom Classic Shell — guarantees zero Header/Toolbar/Filmstrip overlap */}
-      <div className="pointer-events-none absolute inset-0 z-20 flex flex-col">
+      <div inert={quickViewPinned} className="pointer-events-none absolute inset-0 z-20 flex flex-col">
         <Header
           dirtyCount={photosApi.dirtyCount}
           onSave={handleSave}
           saving={!!photosApi.saveProgress?.running}
+          importing={photosApi.importing}
+          backendOk={backendOk}
           onOpenFiles={handleOpenFilesClick}
           onOpenFolder={handleOpenFolderClick}
           onOpenGpx={handleOpenGpxClick}
@@ -1172,6 +1179,7 @@ export default function App() {
         >
           {photosApi.photos.length === 0 && (
             <EmptyState
+              trackOpen={!!gpxTrack}
               onOpenFiles={handleOpenFilesClick}
               onOpenFolder={handleOpenFolderClick}
               onLoadSamples={() => {
@@ -1201,35 +1209,7 @@ export default function App() {
               track={gpxTrack}
               photos={photosApi.photos}
               selectedIds={photosApi.selectedIds}
-              suggestions={gpxSuggestions}
-              matching={gpxMatching}
-              onMatch={(photosToMatch, options) => {
-                if (photosToMatch.length === 0) {
-                  setGpxSuggestions([]);
-                  return;
-                }
-                setGpxMatching(true);
-                // Live matching fires repeatedly; ignore out-of-order responses.
-                const seq = ++gpxMatchSeqRef.current;
-                void matchGpx(
-                  gpxTrack,
-                  photosToMatch.map((p) => ({
-                    photoId: p.id,
-                    takenAt: p.takenAt,
-                    takenOffset: p.takenOffset,
-                  })),
-                  options,
-                )
-                  .then((res) => {
-                    if (seq === gpxMatchSeqRef.current) setGpxSuggestions(res);
-                  })
-                  .catch((e) => setToast(String(e)))
-                  .finally(() => {
-                    if (seq === gpxMatchSeqRef.current) setGpxMatching(false);
-                  });
-              }}
-              onApply={() => {
-                if (!gpxSuggestions) return;
+              onApply={(gpxSuggestions) => {
                 const updates: Record<string, GpsPoint> = {};
                 for (const s of gpxSuggestions) {
                   if (s.matched && s.gps) updates[s.photoId] = s.gps;
@@ -1240,7 +1220,6 @@ export default function App() {
               onFitTrack={handleFitGpxTrack}
               onClose={() => {
                 setGpxTrack(null);
-                setGpxSuggestions(null);
               }}
             />
           )}
@@ -1302,8 +1281,6 @@ export default function App() {
           onFilterModeChange={photosApi.setFilterMode}
           searchQuery={photosApi.searchQuery}
           onSearchQueryChange={photosApi.setSearchQuery}
-          unplacedOnly={photosApi.unplacedOnly}
-          onToggleUnplaced={photosApi.setUnplacedOnly}
           onSelect={photosApi.selectPhoto}
           onClearSelection={photosApi.clearSelection}
           onFlyTo={handleFlyTo}
@@ -1314,7 +1291,7 @@ export default function App() {
           onRemoveFromSession={handleRemoveFromSession}
           onClearAll={handleClearAll}
           onCopyGps={handleCopyGps}
-          onRevealInFinder={handleRevealInFinder}
+          onRevealInFinder={isTauri() ? handleRevealInFinder : undefined}
           totalCount={photosApi.photos.length}
           dirtyCount={photosApi.dirtyCount}
           sort={settings.filmstripSort}
@@ -1359,6 +1336,7 @@ export default function App() {
       )}
 
       <QuickView
+        key={quickViewPhoto?.id}
         photo={quickViewPhoto}
         open={quickViewOpen || quickViewPinned}
         onClose={

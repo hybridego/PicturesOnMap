@@ -34,7 +34,11 @@ export function loadSettings(): AppSettings {
 }
 
 export function saveSettings(settings: AppSettings) {
-  localStorage.setItem(KEY, JSON.stringify(settings));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings));
+  } catch {
+    // The current session remains usable if persistent storage is unavailable.
+  }
 }
 
 function clampFilmstripThumbHeight(height: number): number {

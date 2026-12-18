@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { matchGpx } from "../lib/tauriApi";
 import type {
   GpxTrack,
   MatchOptions,
@@ -10,10 +11,7 @@ type Props = {
   track: GpxTrack;
   photos: Photo[];
   selectedIds: Set<string>;
-  suggestions: MatchSuggestion[] | null;
-  matching: boolean;
-  onMatch: (photosToMatch: Photo[], options: MatchOptions) => void;
-  onApply: () => void;
+  onApply: (suggestions: MatchSuggestion[]) => void;
   onFitTrack?: () => void;
   onClose: () => void;
 };
@@ -105,15 +103,15 @@ export function GpxPanel({
   track,
   photos,
   selectedIds,
-  suggestions,
-  matching,
-  onMatch,
   onApply,
   onFitTrack,
   onClose,
 }: Props) {
   const timezones = useMemo(() => buildTimezones(), []);
-  const defaultLocalMinutes = useMemo(() => -new Date().getTimezoneOffset(), []);
+  const defaultLocalMinutes = useMemo(
+    () => -new Date().getTimezoneOffset(),
+    [],
+  );
 
   const [timezoneMinutes, setTimezoneMinutes] = useState(defaultLocalMinutes);
   const [shiftSign, setShiftSign] = useState<"+" | "-">("+");
@@ -133,38 +131,27 @@ export function GpxPanel({
   const effectiveSelectedIds = scope === "selected" ? selectedIds : null;
 
   const targetPhotos = useMemo(() => {
-    let list =
-      effectiveSelectedIds && effectiveSelectedIds.size > 0
-        ? photos.filter((p) => effectiveSelectedIds.has(p.id))
-        : photos;
+    let list = effectiveSelectedIds
+      ? photos.filter((p) => effectiveSelectedIds.has(p.id))
+      : photos;
     if (!overwriteGps) {
       list = list.filter((p) => !p.gps);
     }
     return list;
   }, [photos, effectiveSelectedIds, overwriteGps]);
 
-  // Parent passes an inline callback; keep it in a ref so a re-render of the parent
-  // (e.g. setGpxMatching) doesn't re-trigger matching in an endless loop.
-  const onMatchRef = useRef(onMatch);
-  onMatchRef.current = onMatch;
-
-  // Debounced auto-matching (~300 ms) — only when inputs actually change.
-  useEffect(() => {
-    const clockShiftSeconds =
-      (shiftSign === "-" ? -1 : 1) * (shiftMin * 60 + shiftSec);
-    const maxGapSeconds = Math.max(1, maxGapMinutes) * 60;
+  // A preview belongs to one exact set of inputs, including the track. Invalidate
+  // it during render so Apply is safe even before the debounce timer starts.
+  const request = useMemo(() => {
     const options: MatchOptions = {
       defaultOffsetMinutes: timezoneMinutes,
-      clockShiftSeconds,
-      maxGapSeconds,
+      clockShiftSeconds:
+        (shiftSign === "-" ? -1 : 1) * (shiftMin * 60 + shiftSec),
+      maxGapSeconds: maxGapMinutes * 60,
     };
-
-    const timer = setTimeout(() => {
-      onMatchRef.current(targetPhotos, options);
-    }, 300);
-
-    return () => clearTimeout(timer);
+    return { track, targetPhotos, options };
   }, [
+    track,
     targetPhotos,
     timezoneMinutes,
     shiftSign,
@@ -172,6 +159,38 @@ export function GpxPanel({
     shiftSec,
     maxGapMinutes,
   ]);
+
+  const [preview, setPreview] = useState<{
+    request: typeof request;
+    suggestions: MatchSuggestion[];
+    error?: string;
+  } | null>(null);
+  const [retry, setRetry] = useState(0);
+  const current = preview?.request === request ? preview : null;
+  const suggestions = current?.suggestions;
+  useEffect(() => {
+    if (!request.targetPhotos.length) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const inputs = request.targetPhotos.map(
+          ({ id, takenAt, takenOffset }) => ({
+            photoId: id,
+            takenAt,
+            takenOffset,
+          }),
+        );
+        const results = await matchGpx(request.track, inputs, request.options);
+        if (active) setPreview({ request, suggestions: results });
+      } catch (e) {
+        if (active) setPreview({ request, suggestions: [], error: String(e) });
+      }
+    }, 300);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [request, retry]);
 
   const matchedCount = suggestions?.filter((s) => s.matched).length ?? 0;
   const interpolateCount =
@@ -211,7 +230,7 @@ export function GpxPanel({
             </h3>
           </div>
           <p className="mt-0.5 text-[11px] leading-snug text-[#9c9ca4]">
-            촬영 시각을 트랙 포인트와 대조하여 위치를 제안합니다
+            사진의 촬영 시각과 트랙을 비교해 위치를 찾습니다.
           </p>
         </div>
         <button
@@ -231,7 +250,7 @@ export function GpxPanel({
         <div className="mb-3">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#9c9ca4]">
-              Tracklog
+              트랙 정보
             </p>
             {onFitTrack && (
               <button
@@ -254,7 +273,11 @@ export function GpxPanel({
               </span>
             </div>
             <p className="mt-1 font-mono text-[11px] tabular-nums text-[#9c9ca4]">
-              {formatTrackRange(track.startUnix, track.endUnix, timezoneMinutes)}
+              {formatTrackRange(
+                track.startUnix,
+                track.endUnix,
+                timezoneMinutes,
+              )}
             </p>
           </div>
         </div>
@@ -262,10 +285,14 @@ export function GpxPanel({
         <div className="space-y-3 border-t border-[#3a3a3f] pt-3">
           {/* Camera timezone select */}
           <div>
-            <label className="block text-[11px] font-semibold tracking-wide text-[#9c9ca4]">
+            <label
+              htmlFor="gpx-timezone"
+              className="block text-[11px] font-semibold tracking-wide text-[#9c9ca4]"
+            >
               카메라 시간대
             </label>
             <select
+              id="gpx-timezone"
               value={timezoneMinutes}
               onChange={(e) => setTimezoneMinutes(Number(e.target.value))}
               className="mt-1.5 h-[28px] w-full rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2 text-xs text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45"
@@ -280,7 +307,7 @@ export function GpxPanel({
                 </option>
               ))}
             </select>
-            <p className="mt-1 text-[10.5px] leading-snug text-[#6e6e76]">
+            <p className="mt-1 text-[10.5px] leading-snug text-[var(--pom-muted)]">
               파일에 시간대 정보가 있는 사진은 파일 값을 우선 사용
             </p>
           </div>
@@ -306,7 +333,12 @@ export function GpxPanel({
                   max={1440}
                   value={shiftMin}
                   onChange={(e) =>
-                    setShiftMin(Math.max(0, Number(e.target.value) || 0))
+                    setShiftMin(
+                      Math.min(
+                        1440,
+                        Math.max(0, Math.trunc(Number(e.target.value))),
+                      ),
+                    )
                   }
                   className="h-[28px] w-full rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2 text-center text-xs tabular-nums text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45"
                 />
@@ -320,7 +352,10 @@ export function GpxPanel({
                   value={shiftSec}
                   onChange={(e) =>
                     setShiftSec(
-                      Math.min(59, Math.max(0, Number(e.target.value) || 0)),
+                      Math.min(
+                        59,
+                        Math.max(0, Math.trunc(Number(e.target.value))),
+                      ),
                     )
                   }
                   className="h-[28px] w-full rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2 text-center text-xs tabular-nums text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45"
@@ -343,7 +378,12 @@ export function GpxPanel({
                   max={1440}
                   value={maxGapMinutes}
                   onChange={(e) =>
-                    setMaxGapMinutes(Math.max(1, Number(e.target.value) || 5))
+                    setMaxGapMinutes(
+                      Math.min(
+                        1440,
+                        Math.max(1, Math.trunc(Number(e.target.value))),
+                      ),
+                    )
                   }
                   className="h-[26px] w-16 rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2 text-center text-xs tabular-nums text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45"
                 />
@@ -356,14 +396,11 @@ export function GpxPanel({
                 대상
               </span>
               <select
-                value={selectedCount > 0 ? scope : "all"}
-                disabled={selectedCount === 0}
-                onChange={(e) =>
-                  setScope(e.target.value as "selected" | "all")
-                }
+                value={scope}
+                onChange={(e) => setScope(e.target.value as "selected" | "all")}
                 className="h-[26px] w-[164px] rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2 text-xs text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {selectedCount > 0 && (
+                {(selectedCount > 0 || scope === "selected") && (
                   <option
                     value="selected"
                     className="bg-[#18181a] text-[#e4e4e7]"
@@ -405,9 +442,7 @@ export function GpxPanel({
                     <span className="truncate font-medium text-[#e4e4e7]">
                       {f.photoName}
                     </span>
-                    <span className="shrink-0 text-[#e5534b]">
-                      {f.message}
-                    </span>
+                    <span className="shrink-0 text-[#e5534b]">{f.message}</span>
                   </div>
                 ))}
               </div>
@@ -418,26 +453,44 @@ export function GpxPanel({
 
       {/* Sticky footer */}
       <div className="shrink-0 border-t border-[#111113] bg-[#2b2b2e] px-3.5 py-2.5">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="tabular-nums text-[#9c9ca4]">
-            {matching ? (
-              <span className="animate-pulse text-[#e4e4e7]">매칭 계산 중…</span>
-            ) : suggestions ? (
-              `매칭 ${matchedCount}장 · 보간 ${interpolateCount} · 최근접 ${nearestCount} · 실패 ${failCount}`
-            ) : (
-              "매칭 대기 중…"
-            )}
-          </span>
+        <div
+          role="status"
+          className="text-[11.5px] tabular-nums text-[var(--pom-muted)]"
+        >
+          {totalCount === 0 ? (
+            "사진을 먼저 가져오세요."
+          ) : scope === "selected" && selectedCount === 0 ? (
+            "사진을 선택하거나 대상을 전체로 바꾸세요."
+          ) : targetPhotos.length === 0 ? (
+            "대상 사진에 모두 위치가 있습니다."
+          ) : current?.error ? (
+            <span
+              className="block truncate text-[#f28b82]"
+              title={current.error}
+            >
+              매칭 실패 · {current.error}
+            </span>
+          ) : !suggestions ? (
+            "촬영 시각을 비교하는 중…"
+          ) : (
+            `매칭 ${matchedCount}장 · 보간 ${interpolateCount} · 최근접 ${nearestCount} · 실패 ${failCount}`
+          )}
         </div>
-
         <div className="mt-2 flex gap-2">
           <button
             type="button"
-            disabled={!suggestions || matchedCount === 0}
-            onClick={onApply}
-            className="h-[30px] w-full rounded-[4px] bg-[#2680eb] px-3 text-xs font-semibold text-white transition enabled:hover:bg-[#378ef0] enabled:active:bg-[#1473e6] disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={!current?.error && matchedCount === 0}
+            onClick={() => {
+              if (current?.error) {
+                setPreview(null);
+                setRetry((n) => n + 1);
+              } else if (suggestions) {
+                onApply(suggestions);
+              }
+            }}
+            className="pom-primary h-[30px] w-full px-3 text-xs"
           >
-            적용 ({matchedCount})
+            {current?.error ? "다시 시도" : `적용 (${matchedCount})`}
           </button>
         </div>
       </div>

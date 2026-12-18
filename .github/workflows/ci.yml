@@ -41,6 +41,7 @@ jobs:
             file \
             libxdo-dev \
             libssl-dev \
+            libimage-exiftool-perl \
             libappindicator3-dev \
             librsvg2-dev \
             patchelf

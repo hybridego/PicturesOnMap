@@ -1,44 +1,98 @@
 # PicturesOnMap
 
 사진을 지도에 놓고 GPS만 EXIF에 심는 가벼운 데스크톱 지오태그 앱입니다.  
-Adobe Lightroom Classic Map 모듈 스타일의 **다크 그라파이트 스튜디오 UI**.
+Adobe Lightroom Classic Map 모듈의 워크플로만 떼어낸 **다크 그라파이트 스튜디오 UI**.
+
+[![CI](https://github.com/hybridego/PicturesOnMap/actions/workflows/ci.yml/badge.svg)](https://github.com/hybridego/PicturesOnMap/actions/workflows/ci.yml)
+[![Build](https://github.com/hybridego/PicturesOnMap/actions/workflows/build.yml/badge.svg)](https://github.com/hybridego/PicturesOnMap/actions/workflows/build.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+![PicturesOnMap 메인 화면](docs/screenshots/main.jpg)
 
 ## 저장소
 
-**GitHub 레포:** [`hybridego/PicturesOnMap`](https://github.com/hybridego/PicturesOnMap)
+**GitHub:** [`hybridego/PicturesOnMap`](https://github.com/hybridego/PicturesOnMap)
 
 ```bash
 git clone https://github.com/hybridego/PicturesOnMap.git
 cd PicturesOnMap
 ```
 
-## 기능
+## 주요 기능
 
-### 1–3차
-- JPEG / PNG / HEIC 가져오기(비동기·진행률 표시, macOS는 `sips`로 HEIC 썸네일/퀵뷰 생성), 일괄 배치, 미배치 필터, GPS 저장
-- 주소 검색, **Lightroom식 클러스터**(MapLibre·Leaflet 모두 **겹침 썸네일 스택 + 숫자 배지**, 클릭=전체 선택, 드래그=일괄 이동, spiderfy 없음), fly-to, 지도/위성
-- **GPX 매칭**: **좌측 도킹형 GPX 패널**에서 카메라 시간대(`OffsetTimeOriginal` 우선)·시계 보정·허용 간격·선형 보간/최근접·실시간 결과 미리보기·지도 트랙 표시(기존 GPS 덮어쓰기 기본 OFF)
-- **지도 배치·이동**: **하단 뾰족한 원형 핀**으로 정확한 위치 지정, **필름→지도 포인터 드래그**로 사전 선택 없이 바로 배치/재배치, **지도 클릭**은 선택한 **미배치** 사진만 배치(이미 배치된 사진은 실수로 이동되지 않음), **단일·묶음 핀 드래그 이동**(동일 좌표 스냅 / 근접 묶음 상대 간격 유지), **필름스트립 클릭 시 핀 위치 이동**, **전체 폭·높이 조절 필름스트립**(비율 유지 썸네일 축소/확대)
-- **샘플 불러오기**: 번들 샘플을 앱 캐시로 복사해 원본을 건드리지 않고 테스트
+- **가져오기** — JPEG · PNG · HEIC/HEIF 파일/폴더 선택 또는 드래그앤드롭, 비동기 진행률, 번들 샘플 로드
+- **지도 배치** — 필름스트립 → 지도 드래그, 지도 클릭 일괄 배치, 단일·묶음 핀 드래그, Lightroom식 클러스터(겹침 썸네일 스택 + 숫자 배지)
+- **GPX 매칭** — 좌측 도킹 패널, 카메라 시간대(`OffsetTimeOriginal` 우선)·시계 보정·허용 간격·선형 보간/최근접, 실시간 미리보기, 지도 트랙 오버레이
+- **위치 흡수** — GPS가 있는 폰 사진의 위치를 촬영 시각 기준으로 카메라 사진에 흡수
+- **촬영 방향** — `⌥/Alt + 핀 드래그`로 `GPSImgDirection` 설정, 줌 비례 FOV 쐐기 표시
+- **안전한 저장** — EXIF 원본 overwrite + 파일 mtime 보존(`-P`) 기본 ON, 디스크 기준 미저장 판정, 실행 취소/다시 실행, 원래 위치로 되돌리기
+- **편의 기능** — 주소·좌표 검색/붙여넣기, 촬영시각 breadcrumb, Space 퀵뷰, 필터/정렬/검색, 우클릭 메뉴, 대량 사진용 필름스트립 가상화
+- **지도** — 키 없이 OSM 거리 지도 + Esri 위성 지도 (MapLibre, WebGL 불가 시 Leaflet 폴백)
 
-### 4차 A
-- **mtime 보존** — ExifTool `-P` **기본 ON** (헤더 토글)
-- **좌표 복사/붙여넣기** — `⌘/Ctrl+Shift+C` / `V`
-- **촬영시각 breadcrumb** — 지도 툴바 스트립 `경로` 토글 (점선 궤적; `지도·위성` / `−·+` / `모두 보기` 포함)
+## 스크린샷
 
-### 4차 B
-- **Space 퀵뷰** — 누름=고해상 프리뷰(macOS HEIC 포함), 뗌=닫기
+### 메인 화면 — 클러스터 핀 · 미배치 배지 · 필름스트립
 
-### 4차 C
-- **위치흡수** — 폰 GPS → 카메라 샷 (시간 창·카메라 시계 보정·선형 보간, 확인 후 적용)
-- **촬영 방향** — `⌥/Alt + 핀 드래그`로 `GPSImgDirection` + 줌 비례 컴팩트 FOV 쐐기(선택 시 표시)
+![메인 화면](docs/screenshots/main.jpg)
 
-### 작업 안전·편의
-- **실행 취소 / 다시 실행**(`⌘Z` / `⇧⌘Z`), **디스크 기준 미저장 판정**(원위치 복구 시 미저장 해제), **원래 위치로 되돌리기**, 창 닫기 시 미저장 경고, **ErrorBoundary** 오류 복구 화면
-- **배치·스트리밍 ExifTool 처리**: 읽기·쓰기를 배치 단위 단일 프로세스 + 데드락 방지 스트리밍 진행률, 썸네일/프리뷰 캐시 자동 정리, GPX 서버사이드 인덱싱 캐시
-- **코드 스플리팅 & 가상화**: MapLibre / Leaflet 동적 청크 분리 및 대량 사진(>60장) 필름스트립 가로 가상화
-- **좌표 파싱 & 필터**: 주소창 십진수·DMS·지도 URL 즉시 이동, 시스템 클립보드(`⌘V`) 좌표 붙여넣기, **전체/미배치/미저장** 필터 + 파일명 검색, 촬영 방향 지우기, **목록 제외/비우기**
-- **필름스트립 촬영순/이름순 정렬**, **「모두 보기」** 지도 맞춤, **선택 해제**(`⌘D`/`Ctrl+D`, `Esc`, `선택 N ×` 배지, 필름스트립 빈 공간, 빈 지도 클릭), **우클릭 메뉴**(크게 보기·위치로 이동·좌표 복사·방향 지우기·원래 위치로 되돌리기·위치 지우기·목록에서 제외·Finder에서 보기), 사진·GPX OS 파일 드롭 오버레이
+### 위성 지도 · 촬영시각 breadcrumb
+
+![위성 지도와 경로](docs/screenshots/satellite.jpg)
+
+### 단축키 안내
+
+![단축키 안내](docs/screenshots/shortcuts.jpg)
+
+## 사용법
+
+### 1. 사진 가져오기
+
+1. 상단 **열기**(파일 선택) 또는 **폴더**(폴더 통째로) 버튼을 누릅니다.
+2. 사진이나 폴더를 앱 창에 **드래그앤드롭**해도 됩니다.
+3. 처음 사용해 보려면 첫 화면의 **샘플 불러오기**를 누르세요. 번들 샘플이 앱 캐시로 복사되므로 원본 파일을 건드리지 않고 테스트할 수 있습니다.
+
+지원 형식은 JPEG · PNG · HEIC/HEIF입니다. macOS에서 HEIC 썸네일/퀵뷰는 `sips`로 생성합니다.
+
+### 2. 지도에 사진 배치하기
+
+- **필름스트립에서 사진 선택**: 클릭 / `⇧`+클릭(범위) / `⌘` 또는 `Ctrl`+클릭(다중 선택)
+- **필름 → 지도 드래그**: 선택 없이도 필름스트립 썸네일을 지도로 끌어다 놓으면 바로 배치/재배치됩니다.
+- **지도 클릭 일괄 배치**: 선택한 사진 중 **미배치 사진만** 지도 클릭 위치에 일괄 배치됩니다. 이미 배치된 사진은 실수로 이동하지 않습니다.
+- **핀 이동**: 핀을 드래그해 위치를 옮깁니다. 같은 좌표의 사진은 **하나의 마커 + 숫자 배지** 클러스터로 표시되며, 클릭하면 해당 사진 전체 선택, 드래그하면 묶음으로 이동합니다.
+- **지도 탐색**: `+`/`-` 또는 스크롤로 확대·축소, 드래그로 이동, `F` 또는 툴바의 **모두 보기**로 배치된 사진 전체를 맞춥니다.
+- **지도 스타일**: 툴바 왼쪽에서 **지도**(OSM) / **위성**(Esri) 전환.
+- **경로 토글**: 점선 breadcrumb(촬영 시각 순 궤적) 표시/숨김.
+- **주소·좌표 검색**: 상단 검색창에 주소·장소를 입력하거나, 십진수/DMS/지도 URL 좌표를 `⌘V`/`Ctrl+V`로 붙여넣어 이동합니다.
+
+### 3. GPX 트랙으로 위치 맞추기
+
+1. 상단 **GPX** 토글을 켜면 좌측에 매칭 패널이 열립니다.
+2. **GPX 불러오기**로 `.gpx` 파일을 선택합니다. 지도에 트랙이 표시되며 **트랙 보기**로 표시를 전환할 수 있습니다.
+3. 카메라 시간대(기본 `UTC+09:00`, 파일의 `OffsetTimeOriginal` 우선), 카메라 시계 보정, 허용 간격, 보간/최근접 방식을 조정합니다.
+4. 결과가 실시간으로 미리보기됩니다. **기존 GPS 덮어쓰기**는 기본 OFF입니다.
+5. **적용**을 누르면 세션의 사진 위치가 갱신되고, 이후 **GPS 저장**으로 디스크에 기록합니다.
+
+### 4. 스마트폰 위치 흡수
+
+상단 **위치흡수**를 열면 GPS가 있는 폰 사진과 GPS 없는 카메라 사진을 촬영 시각으로 매칭합니다. 시간 창·카메라 시계 보정·선형 보간을 조정하고 미리보기를 확인한 뒤 적용합니다.
+
+### 5. 촬영 방향 설정
+
+핀을 `⌥`(macOS) 또는 `Alt`를 누른 채 드래그하면 `GPSImgDirection`(촬영 방향)이 설정되고, 선택한 사진에 FOV 쐐기가 표시됩니다. 우클릭 메뉴에서 방향을 지울 수 있습니다.
+
+### 6. 저장과 되돌리기
+
+- **GPS 저장** 버튼 또는 `⌘S`/`Ctrl+S`로 변경된 사진의 EXIF에 기록합니다. 저장 전 상단의 **미저장** 배지/개수로 확인하세요.
+- **mtime 보존**은 기본 ON입니다(ExifTool `-P`). 끄면 저장 시 파일 수정 시각이 갱신됩니다.
+- 위치를 지우거나(`⌫`/`Delete`, 우클릭 메뉴, 필름스트립 ✕) **원래 위치로 되돌리기**를 할 수 있고, `⌘Z`/`⇧⌘Z`로 실행 취소·다시 실행이 가능합니다.
+- 창을 닫을 때 미저장 변경이 있으면 경고합니다.
+
+### 7. 퀵뷰 · 클립보드 · 필터
+
+- 사진을 선택하고 **Space를 누르고 있으면** 고해상도 퀵뷰가 열리고, 떼면 닫힙니다.
+- `⌘⇧C`/`Ctrl+Shift+C`로 선택 사진의 GPS 좌표를 OS 클립보드로 복사, `⌘⇧V`/`Ctrl+Shift+V`로 선택 사진에 붙여넣습니다.
+- 필름스트립 위의 **전체 / 미배치 / 미저장** 필터와 파일명 검색, **촬영순 / 이름순** 정렬을 사용할 수 있습니다.
+- 사진 우클릭 메뉴: 크게 보기 · 위치로 이동 · 좌표 복사 · 방향 지우기 · 원래 위치로 되돌리기 · 위치 지우기 · 목록에서 제외 · Finder에서 보기
 
 ## 단축키
 
@@ -68,19 +122,55 @@ cd PicturesOnMap
 
 ## 스택
 
-Tauri 2 · React · TypeScript · Tailwind · MapLibre / Leaflet · ExifTool
+Tauri 2 · React 19 · TypeScript · Tailwind CSS v4 · MapLibre GL / Leaflet · ExifTool
 
-## 실행
+## 실행·설치
 
 ### 요구 사항
-- Node 20+, Rust stable, ExifTool
-- **macOS:** `xcode-select --install` · `brew install exiftool`
-- Linux: WebKitGTK 4.1 등 Tauri 의존성
-- **ExifTool 탐색 경로:** `EXIFTOOL_PATH` 환경변수 → `PATH`(`exiftool`) → `/opt/homebrew/bin/exiftool` → `/usr/local/bin/exiftool` → `/opt/local/bin/exiftool` → `/usr/bin/exiftool` (Finder 실행 등 셸 PATH가 없는 환경 포함)
-- **썸네일·프리뷰 캐시 위치:** OS별 앱 캐시 디렉터리(`app_cache_dir`) 하위 `thumbs/`(썸네일), `previews/`(HEIC 퀵뷰 프리뷰), `samples-session/`(샘플 세션 복사본)
 
-### macOS에서 지도가 안 보이거나 “API KEY REQUIRED”일 때
-1. 최신 `main` pull 후 `npm install` → `npm run tauri dev` 재실행  
+- Node 20+
+- Rust stable
+- [ExifTool](https://exiftool.org/) (EXIF 읽기/쓰기)
+- **macOS:** `xcode-select --install` · `brew install exiftool`
+- **Linux:** WebKitGTK 4.1 등 Tauri 의존성
+  ```bash
+  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
+  ```
+- **Windows:** Rust MSVC toolchain, WebView2(Windows 11 기본 포함), ExifTool을 설치하고 `PATH`에 추가
+
+**ExifTool 탐색 경로:** `EXIFTOOL_PATH` 환경변수 → `PATH`(`exiftool`) → `/opt/homebrew/bin/exiftool` → `/usr/local/bin/exiftool` → `/opt/local/bin/exiftool` → `/usr/bin/exiftool` (Finder 실행 등 셸 PATH가 없는 환경 포함)
+
+**썸네일·프리뷰 캐시 위치:** OS별 앱 캐시 디렉터리(`app_cache_dir`) 하위 `thumbs/`(썸네일), `previews/`(HEIC 퀵뷰 프리뷰), `samples-session/`(샘플 세션 복사본)
+
+### 소스에서 실행
+
+```bash
+git clone https://github.com/hybridego/PicturesOnMap.git
+cd PicturesOnMap
+npm install
+npm run tauri dev            # Tauri 데스크톱 앱 개발 실행
+```
+
+프론트만 실행: `npm run dev` → http://127.0.0.1:43142 (`/?map=leaflet`로 브라우저에서 Leaflet 경로 강제 테스트 가능)
+
+### 배포 빌드
+
+```bash
+npm run tauri build
+```
+
+### GitHub Actions 자동 빌드
+
+| 워크플로 | 트리거 | 내용 |
+|----------|--------|------|
+| [CI](.github/workflows/ci.yml) | `main` push · Pull Request · 수동 | TypeScript 타입 검사, 프론트 빌드, Rust 테스트, Playwright E2E |
+| [Build](.github/workflows/build.yml) | `main` push · `v*` 태그 · 수동 | macOS Universal(dmg) · Linux(deb/AppImage) · Windows(NSIS) Tauri 빌드 후 아티팩트 업로드, 태그 푸시 시 Draft Release 생성 |
+
+Actions 탭의 실행 결과에서 빌드 아티팩트를 내려받을 수 있습니다. 버전 태그(`v0.1.0` 등)를 푸시하면 Draft GitHub Release에 설치 파일이 첨부됩니다.
+
+### macOS에서 지도가 안 보이거나 "API KEY REQUIRED"일 때
+
+1. 최신 `main` pull 후 `npm install` → `npm run tauri dev` 재실행
    (macOS Tauri는 **Leaflet + OSM** 타일 기본; **CARTO는 쓰지 않음**)
 2. `tile.openstreetmap.org` / `services.arcgisonline.com` 네트워크 허용
 3. 개발 URL은 `http://127.0.0.1:43142` (localhost IPv6 혼선 방지)
@@ -88,17 +178,22 @@ Tauri 2 · React · TypeScript · Tailwind · MapLibre / Leaflet · ExifTool
 ## 개발·테스트
 
 ```bash
-npm install
-npm run tauri dev            # Tauri 데스크톱 앱 개발 실행
-```
-
-프론트만: `npm run dev` → http://127.0.0.1:43142 (`/?map=leaflet`로 브라우저에서 Leaflet 경로 강제 테스트 가능)
-
-```bash
 npx tsc --noEmit             # TypeScript 타입 검사
+npm run build                # 프론트엔드 프로덕션 빌드
 npm run test:e2e             # Playwright E2E 테스트 (WebKit + Chromium, ?map=leaflet)
 cd src-tauri && cargo test   # Rust 단위·통합 테스트 (exiftool 미설치 시 통합 테스트는 자동 건너뜀)
 ```
+
+### 프로젝트 구조
+
+| 경로 | 설명 |
+|------|------|
+| `src/` | React 프론트엔드 (컴포넌트, 훅, 지도/좌표/시간 로직) |
+| `src-tauri/` | Rust 백엔드 (ExifTool 배치 I/O, GPX 매칭, 썸네일/프리뷰, import) |
+| `e2e/` | Playwright E2E 테스트 |
+| `samples/` | 번들 샘플 사진·GPX 트랙 |
+| `docs/` | 제품 정의서 · 기술 계획 · 스크린샷 |
+| `.github/workflows/` | CI 및 크로스플랫폼 빌드 워크플로 |
 
 ## 지도·타일 / TOS
 
@@ -110,10 +205,12 @@ cd src-tauri && cargo test   # Rust 단위·통합 테스트 (exiftool 미설치
 
 CARTO basemaps CDN은 키가 필요해 워터마크 타일을 반환하므로 **사용하지 않습니다.**
 
-## EXIF 쓰기
+## EXIF 쓰기 규칙
 
 - 원본 overwrite + **`-P` 기본** (파일 mtime 보존)
-- GPS lat/lon (+ 선택적 `GPSImgDirection`), 좌표 이동 시 기존 `GPSAltitude`/`GPSAltitudeRef` 제거, 위치 지우기 시 GPS 태그 전체 삭제(`-GPS:all=`, `-XMP-exif:GPS*=`)
+- GPS lat/lon (+ 선택적 `GPSImgDirection`)
+- 좌표 이동 시 기존 `GPSAltitude`/`GPSAltitudeRef` 제거
+- 위치 지우기 시 GPS 태그 전체 삭제(`-GPS:all=`, `-XMP-exif:GPS*=`)
 
 ## 라이선스
 

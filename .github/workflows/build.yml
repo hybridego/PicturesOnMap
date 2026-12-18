@@ -53,7 +53,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
-          key: ${{ matrix.platform }}-${{ matrix.args }}
+          key: ${{ matrix.platform }}
 
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'

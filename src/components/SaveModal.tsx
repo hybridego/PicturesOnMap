@@ -17,7 +17,7 @@ export function SaveModal({ progress, onClose }: Props) {
   useEffect(() => {
     if (progress.running) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || e.key === "Enter") {
         e.preventDefault();
         onClose();
       }
@@ -84,6 +84,7 @@ export function SaveModal({ progress, onClose }: Props) {
           <div className="flex justify-end border-t border-[#111113] bg-[#242426] px-4 py-2.5">
             <button
               type="button"
+              autoFocus
               onClick={onClose}
               className="h-[28px] rounded-[4px] bg-[#2680eb] px-4 text-xs font-semibold text-white transition hover:bg-[#378ef0] active:bg-[#1473e6]"
             >

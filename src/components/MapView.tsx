@@ -4,6 +4,7 @@ import maplibregl, {
   type Map as MlMap,
   type MapMouseEvent,
 } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
 import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
 import { styleForBaseMap } from "../lib/mapStyles";
 import { breadcrumbCoords } from "../lib/timeAbsorb";
@@ -71,6 +72,7 @@ type Props = {
   placing: boolean;
   showBreadcrumb: boolean;
   gpxLine?: GpsPoint[] | null;
+  gpxSegments?: GpsPoint[][] | null;
   onMapClick: (gps: GpsPoint) => void;
   onClusterClick: (ids: string[]) => void;
   onClusterMove: (ids: string[], to: GpsPoint, from: GpsPoint) => void;
@@ -78,6 +80,7 @@ type Props = {
   onPinMove: (id: string, gps: GpsPoint) => void;
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
   onDirectionChange: (id: string, degrees: number) => void;
+  onPinContextMenu?: (ids: string[], clientX: number, clientY: number) => void;
   onFatalMapError?: () => void;
 };
 
@@ -138,6 +141,15 @@ function toFeatureCollection(photos: Photo[]) {
   };
 }
 
+function photoSourceSignature(photos: Photo[]): string {
+  let out = "";
+  for (const p of photos) {
+    if (!p.gps) continue;
+    out += `${p.id}:${p.gps.lat},${p.gps.lon}:${p.thumbUrl ?? ""}:${p.name}|`;
+  }
+  return out;
+}
+
 function isFatalMapError(msg: string): boolean {
   return /webgl|context|shader|framebuffer|ajax|fetch|network|failed to fetch|load.*style|style.*load|source.*error|tile.*error|abort/i.test(
     msg,
@@ -156,6 +168,7 @@ export function MapView({
   placing,
   showBreadcrumb,
   gpxLine,
+  gpxSegments,
   onMapClick,
   onClusterClick,
   onClusterMove,
@@ -163,6 +176,7 @@ export function MapView({
   onPinMove,
   onDropPhotos,
   onDirectionChange,
+  onPinContextMenu,
   onFatalMapError,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -192,6 +206,7 @@ export function MapView({
   const onPinMoveRef = useRef(onPinMove);
   const onDropPhotosRef = useRef(onDropPhotos);
   const onDirectionChangeRef = useRef(onDirectionChange);
+  const onPinContextMenuRef = useRef(onPinContextMenu);
   const onFatalMapErrorRef = useRef(onFatalMapError);
   const onZoomBoundsChangeRef = useRef(onZoomBoundsChange);
   const fitPaddingRef = useRef(fitPadding);
@@ -217,6 +232,8 @@ export function MapView({
   const baseMapRef = useRef<BaseMapMode>("map");
   const showBreadcrumbRef = useRef(showBreadcrumb);
   const gpxLineRef = useRef(gpxLine);
+  const gpxSegmentsRef = useRef(gpxSegments);
+  const lastSourceSigRef = useRef("");
   const scheduleRefreshRef = useRef<((withFov?: boolean) => void) | null>(null);
   const pendingZoomTargetRef = useRef<number | null>(null);
   const [placeDragging, setPlaceDragging] = useState(() => !!getPlaceDrag());
@@ -227,6 +244,7 @@ export function MapView({
   selectedIdsRef.current = selectedIds;
   showBreadcrumbRef.current = showBreadcrumb;
   gpxLineRef.current = gpxLine;
+  gpxSegmentsRef.current = gpxSegments;
   onZoomBoundsChangeRef.current = onZoomBoundsChange;
   fitPaddingRef.current = fitPadding;
 
@@ -238,6 +256,7 @@ export function MapView({
     onPinMoveRef.current = onPinMove;
     onDropPhotosRef.current = onDropPhotos;
     onDirectionChangeRef.current = onDirectionChange;
+    onPinContextMenuRef.current = onPinContextMenu;
     onFatalMapErrorRef.current = onFatalMapError;
     placingRef.current = placing;
   });
@@ -301,6 +320,7 @@ export function MapView({
         (id, gps) => onPinMoveRef.current(id, gps),
         (ids, to, from) => onClusterMoveRef.current(ids, to, from),
         (id, deg) => onDirectionChangeRef.current(id, deg),
+        (ids, x, y) => onPinContextMenuRef.current?.(ids, x, y),
       );
       void syncClusterMarkers(
         map,
@@ -320,6 +340,7 @@ export function MapView({
         lastDragEndAtRef,
         (ids) => onClusterClickRef.current(ids),
         (ids, to, from) => onClusterMoveRef.current(ids, to, from),
+        (ids, x, y) => onPinContextMenuRef.current?.(ids, x, y),
       );
       if (needsFovRefresh) {
         needsFovRefresh = false;
@@ -382,10 +403,11 @@ export function MapView({
       ensureOverlayLayers(map);
       const source = map.getSource("photos") as GeoJSONSource | undefined;
       if (source) {
+        lastSourceSigRef.current = photoSourceSignature(photosRef.current);
         source.setData(toFeatureCollection(photosRef.current) as never);
       }
       syncBreadcrumbOverlay(map, photosRef.current, showBreadcrumbRef.current);
-      syncGpxOverlay(map, gpxLineRef.current);
+      syncGpxOverlay(map, gpxLineRef.current, gpxSegmentsRef.current);
       syncFovOverlay(
         map,
         photosRef.current,
@@ -576,10 +598,11 @@ export function MapView({
       ensureOverlayLayers(map);
       const source = map.getSource("photos") as GeoJSONSource | undefined;
       if (source) {
+        lastSourceSigRef.current = photoSourceSignature(photosRef.current);
         source.setData(toFeatureCollection(photosRef.current) as never);
       }
       syncBreadcrumbOverlay(map, photosRef.current, showBreadcrumbRef.current);
-      syncGpxOverlay(map, gpxLineRef.current);
+      syncGpxOverlay(map, gpxLineRef.current, gpxSegmentsRef.current);
       syncFovOverlay(
         map,
         photosRef.current,
@@ -623,10 +646,12 @@ export function MapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseMap]);
 
-  // Sync GeoJSON "photos" cluster source only when `photos` changes (never on selection clicks).
+  // Sync GeoJSON "photos" cluster source only when placed photo coordinates/labels actually change.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || fatalFiredRef.current) return;
+    const nextSig = photoSourceSignature(photos);
+    if (nextSig === lastSourceSigRef.current) return;
     const onIdleSync = () => {
       scheduleRefreshRef.current?.(false);
     };
@@ -634,6 +659,7 @@ export function MapView({
       if (!styleReadyRef.current) return;
       const source = map.getSource("photos") as GeoJSONSource | undefined;
       if (!source) return;
+      lastSourceSigRef.current = photoSourceSignature(photosRef.current);
       source.setData(toFeatureCollection(photos) as never);
       // GeoJSON clustering runs in a worker; refresh HTML pins/clusters once rendered.
       map.off("idle", onIdleSync);
@@ -658,12 +684,12 @@ export function MapView({
     syncBreadcrumbOverlay(map, photos, showBreadcrumb);
   }, [photos, showBreadcrumb]);
 
-  // Sync GPX polyline only when `gpxLine` changes.
+  // Sync GPX polyline only when `gpxLine` or `gpxSegments` changes.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || fatalFiredRef.current || !styleReadyRef.current) return;
-    syncGpxOverlay(map, gpxLine);
-  }, [gpxLine]);
+    syncGpxOverlay(map, gpxLine, gpxSegments);
+  }, [gpxLine, gpxSegments]);
 
   // Sync HTML markers, cluster selection rings, and FOV wedges on photo or selection changes.
   useEffect(() => {
@@ -961,24 +987,58 @@ function syncBreadcrumbOverlay(
   } as never);
 }
 
-function syncGpxOverlay(map: MlMap, gpxLine?: GpsPoint[] | null) {
+function syncGpxOverlay(
+  map: MlMap,
+  gpxLine?: GpsPoint[] | null,
+  gpxSegments?: GpsPoint[][] | null,
+) {
   ensureOverlayLayers(map);
   const gpxSource = map.getSource("gpx-track") as GeoJSONSource | undefined;
+  const validSegs = (gpxSegments ?? []).filter((seg) => seg.length >= 2);
+  let features: Array<{
+    type: "Feature";
+    properties: Record<string, never>;
+    geometry:
+      | { type: "LineString"; coordinates: [number, number][] }
+      | { type: "MultiLineString"; coordinates: [number, number][][] };
+  }> = [];
+  if (validSegs.length === 1) {
+    features = [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "LineString",
+          coordinates: validSegs[0].map((c) => [c.lon, c.lat]),
+        },
+      },
+    ];
+  } else if (validSegs.length > 1) {
+    features = [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "MultiLineString",
+          coordinates: validSegs.map((seg) => seg.map((c) => [c.lon, c.lat])),
+        },
+      },
+    ];
+  } else if (gpxLine && gpxLine.length >= 2) {
+    features = [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "LineString",
+          coordinates: gpxLine.map((c) => [c.lon, c.lat]),
+        },
+      },
+    ];
+  }
   gpxSource?.setData({
     type: "FeatureCollection",
-    features:
-      gpxLine && gpxLine.length >= 2
-        ? [
-            {
-              type: "Feature",
-              properties: {},
-              geometry: {
-                type: "LineString",
-                coordinates: gpxLine.map((c) => [c.lon, c.lat]),
-              },
-            },
-          ]
-        : [],
+    features,
   } as never);
 }
 
@@ -1000,6 +1060,7 @@ function syncHtmlMarkers(
   onPinMove: (id: string, gps: GpsPoint) => void,
   onClusterMove: (ids: string[], to: GpsPoint, from: GpsPoint) => void,
   onDirectionChange: (id: string, degrees: number) => void,
+  onPinContextMenu?: (ids: string[], clientX: number, clientY: number) => void,
 ) {
   // One HTML pin per identical GPS (lead of stack). Never spiral-offset.
   const leads: Photo[] = [];
@@ -1055,6 +1116,12 @@ function syncHtmlMarkers(
         const currentPeers = peersByIdRef.current.get(id) ?? [id];
         if (currentPeers.length > 1) onClusterClick(currentPeers);
         else onPinClick(id, ev.metaKey || ev.ctrlKey);
+      });
+      el.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const currentPeers = peersByIdRef.current.get(id) ?? [id];
+        onPinContextMenu?.(currentPeers, ev.clientX, ev.clientY);
       });
       const created = new maplibregl.Marker({
         element: el,
@@ -1274,6 +1341,7 @@ async function syncClusterMarkers(
   lastDragEndAtRef: { current: number },
   onClusterClick: (ids: string[]) => void,
   onClusterMove: (ids: string[], to: GpsPoint, from: GpsPoint) => void,
+  onPinContextMenu?: (ids: string[], clientX: number, clientY: number) => void,
 ) {
   const seq = ++clusterSyncSeqRef.current;
 
@@ -1416,6 +1484,12 @@ async function syncClusterMarkers(
               /* cluster invalidated mid-click */
             });
         }
+      });
+      el.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const ids = clusterMembers.get(cid) ?? [];
+        if (ids.length) onPinContextMenu?.(ids, ev.clientX, ev.clientY);
       });
       el.innerHTML = html;
       el.dataset.pomHtml = html;

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -91,8 +91,19 @@ pub fn exiftool_version() -> Option<String> {
     exiftool_info().map(|(_, ver)| ver.clone())
 }
 
+fn parse_marker(line: &str) -> Option<usize> {
+    let t = line.trim();
+    let rest = t.strip_prefix("##POM-END-")?;
+    let num = rest.strip_suffix("##")?;
+    num.parse::<usize>().ok()
+}
+
 /// Run exiftool with an argfile fed through stdin (`-@ -`): no command-line length limits, UTF-8 paths.
-fn run_with_argfile(args: &[String]) -> Result<(String, String), String> {
+/// Streams stdout line-by-line while concurrently writing stdin and draining stderr to avoid pipe deadlocks.
+fn run_with_argfile_streaming<F>(args: &[String], mut on_marker: F) -> Result<(String, String), String>
+where
+    F: FnMut(usize),
+{
     let bin = exiftool_bin().ok_or_else(|| {
         "exiftool을 찾을 수 없습니다 (brew install exiftool)".to_string()
     })?;
@@ -103,33 +114,86 @@ fn run_with_argfile(args: &[String]) -> Result<(String, String), String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("exiftool 실행 실패: {e}"))?;
-    {
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "exiftool stdin 열기 실패".to_string())?;
-        let mut buf = String::new();
-        for a in args {
-            // Argfile is line-based; paths with newlines are not supported.
-            // ExifTool ignores lines starting with '#' as comments, but strips leading whitespace.
-            // Prefixing with a space ensures args starting with '#' are not treated as comments.
-            if a.starts_with('#') {
-                buf.push(' ');
-            }
-            buf.push_str(a);
-            buf.push('\n');
+
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "exiftool stdin 열기 실패".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "exiftool stdout 열기 실패".to_string())?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "exiftool stderr 열기 실패".to_string())?;
+
+    let mut buf = String::new();
+    for a in args {
+        // Argfile is line-based; paths with newlines are not supported.
+        // ExifTool ignores lines starting with '#' as comments, but strips leading whitespace.
+        // Prefixing with a space ensures args starting with '#' are not treated as comments.
+        if a.starts_with('#') {
+            buf.push(' ');
         }
-        stdin
-            .write_all(buf.as_bytes())
-            .map_err(|e| format!("exiftool 인자 전달 실패: {e}"))?;
+        buf.push_str(a);
+        buf.push('\n');
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("exiftool 대기 실패: {e}"))?;
+
+    let (write_res, err_res, out_res) = std::thread::scope(|s| {
+        let writer = s.spawn(move || {
+            let res = stdin.write_all(buf.as_bytes());
+            drop(stdin);
+            res
+        });
+
+        let err_reader = s.spawn(move || {
+            let mut bytes = Vec::new();
+            stderr.read_to_end(&mut bytes).map(|_| bytes)
+        });
+
+        let mut out_text = String::new();
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let mut read_err: Option<std::io::Error> = None;
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if let Some(idx) = parse_marker(&line) {
+                        on_marker(idx);
+                    }
+                    out_text.push_str(&line);
+                }
+                Err(e) => {
+                    read_err = Some(e);
+                    break;
+                }
+            }
+        }
+
+        let w = writer.join().unwrap_or_else(|_| {
+            Err(std::io::Error::other("exiftool stdin 스레드 패닉"))
+        });
+        let er = err_reader.join().unwrap_or_else(|_| {
+            Err(std::io::Error::other("exiftool stderr 스레드 패닉"))
+        });
+        (w, er, read_err.map(Err).unwrap_or(Ok(out_text)))
+    });
+
+    let _ = child.wait().map_err(|e| format!("exiftool 대기 실패: {e}"))?;
+    write_res.map_err(|e| format!("exiftool 인자 전달 실패: {e}"))?;
+    let stdout_str = out_res.map_err(|e| format!("exiftool 출력 읽기 실패: {e}"))?;
+    let stderr_bytes = err_res.map_err(|e| format!("exiftool 오류 출력 읽기 실패: {e}"))?;
     Ok((
-        String::from_utf8_lossy(&out.stdout).to_string(),
-        String::from_utf8_lossy(&out.stderr).to_string(),
+        stdout_str,
+        String::from_utf8_lossy(&stderr_bytes).to_string(),
     ))
+}
+
+fn run_with_argfile(args: &[String]) -> Result<(String, String), String> {
+    run_with_argfile_streaming(args, |_| {})
 }
 
 fn norm_key(p: &str) -> String {
@@ -336,7 +400,21 @@ fn op_args(op: &WriteOp) -> Vec<String> {
 
 /// Write many files in one exiftool process using `-execute` blocks.
 /// Each block echoes a marker to stdout/stderr so results can be attributed per file.
+#[allow(dead_code)]
 pub fn write_batch(jobs: &[(PathBuf, WriteOp)], preserve_mtime: bool) -> Vec<Result<(), String>> {
+    write_batch_with_progress(jobs, preserve_mtime, |_, _| {})
+}
+
+/// Write many files in one exiftool process and invoke `on_progress(done, runnable_total)`
+/// as each file's completion marker arrives from stdout.
+pub fn write_batch_with_progress<F>(
+    jobs: &[(PathBuf, WriteOp)],
+    preserve_mtime: bool,
+    mut on_progress: F,
+) -> Vec<Result<(), String>>
+where
+    F: FnMut(usize, usize),
+{
     let mut results: Vec<Option<Result<(), String>>> = vec![None; jobs.len()];
     let mut args: Vec<String> = Vec::new();
     let mut runnable: Vec<usize> = Vec::new();
@@ -364,8 +442,14 @@ pub fn write_batch(jobs: &[(PathBuf, WriteOp)], preserve_mtime: bool) -> Vec<Res
         args.push("-execute".into());
     }
 
+    let runnable_total = runnable.len();
     if !runnable.is_empty() {
-        match run_with_argfile(&args) {
+        let mut done_count = 0usize;
+        let run_res = run_with_argfile_streaming(&args, |_idx| {
+            done_count += 1;
+            on_progress(done_count.min(runnable_total), runnable_total);
+        });
+        match run_res {
             Ok((stdout, stderr)) => {
                 let out_chunks = split_by_markers(&stdout);
                 let err_chunks = split_by_markers(&stderr);
@@ -411,14 +495,9 @@ fn split_by_markers(text: &str) -> HashMap<usize, String> {
     let mut map = HashMap::new();
     let mut cur = String::new();
     for line in text.lines() {
-        let t = line.trim();
-        if let Some(rest) = t.strip_prefix("##POM-END-") {
-            if let Some(num) = rest.strip_suffix("##") {
-                if let Ok(i) = num.parse::<usize>() {
-                    map.insert(i, std::mem::take(&mut cur));
-                    continue;
-                }
-            }
+        if let Some(i) = parse_marker(line) {
+            map.insert(i, std::mem::take(&mut cur));
+            continue;
         }
         cur.push_str(line);
         cur.push('\n');
@@ -619,5 +698,50 @@ mod tests {
             assert!(!v.is_empty(), "cached exiftool version must be non-empty");
             assert_eq!(exiftool_version().as_deref(), Some(v.as_str()));
         }
+    }
+
+    #[test]
+    fn test_write_batch_with_progress() {
+        if exiftool_bin().is_none() {
+            eprintln!("exiftool is not installed, skipping progress integration test");
+            return;
+        }
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let src = manifest_dir.join("../samples/bridge.jpg");
+        let temp_dir = std::env::temp_dir().join(format!("pom_prog_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let f1 = temp_dir.join("a.jpg");
+        let f2 = temp_dir.join("b.jpg");
+        std::fs::copy(&src, &f1).unwrap();
+        std::fs::copy(&src, &f2).unwrap();
+
+        let jobs = vec![
+            (
+                f1,
+                WriteOp::Set {
+                    lat: 37.5,
+                    lon: 127.0,
+                    direction: None,
+                },
+            ),
+            (
+                f2,
+                WriteOp::Set {
+                    lat: 37.6,
+                    lon: 127.1,
+                    direction: Some(45.0),
+                },
+            ),
+        ];
+        let mut updates = Vec::new();
+        let res = write_batch_with_progress(&jobs, true, |done, total| {
+            updates.push((done, total));
+        });
+        assert_eq!(res.len(), 2);
+        assert!(res.iter().all(|r| r.is_ok()));
+        assert_eq!(updates, vec![(1, 2), (2, 2)]);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

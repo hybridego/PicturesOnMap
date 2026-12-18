@@ -22,12 +22,29 @@ pub struct TrackPoint {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpxTrack {
+    #[serde(default)]
+    pub track_id: Option<String>,
     pub name: Option<String>,
     pub points: Vec<TrackPoint>,
+    #[serde(default)]
+    pub segments: Vec<Vec<GpsPoint>>,
     pub point_count: usize,
     pub timed_count: usize,
     pub start_unix: Option<i64>,
     pub end_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TimedTrackPoint {
+    pub lat: f64,
+    pub lon: f64,
+    pub time_unix: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct IndexedGpxTrack {
+    pub track_id: String,
+    pub timed: Vec<TimedTrackPoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,9 +142,11 @@ pub fn load_gpx(path: &Path) -> Result<GpxTrack, String> {
 
     let mut name = gpx.tracks.first().and_then(|t| t.name.clone());
     let mut points = Vec::new();
+    let mut segments: Vec<Vec<GpsPoint>> = Vec::new();
 
     for track in gpx.tracks {
         for seg in track.segments {
+            let mut seg_pts = Vec::with_capacity(seg.points.len());
             for pt in seg.points {
                 let (lat, lon) = (pt.point().y(), pt.point().x());
                 let time_unix = pt.time.map(|t| {
@@ -139,6 +158,10 @@ pub fn load_gpx(path: &Path) -> Result<GpxTrack, String> {
                     lon,
                     time_unix,
                 });
+                seg_pts.push(GpsPoint { lat, lon });
+            }
+            if !seg_pts.is_empty() {
+                segments.push(seg_pts);
             }
         }
     }
@@ -148,6 +171,7 @@ pub fn load_gpx(path: &Path) -> Result<GpxTrack, String> {
             name = gpx.routes.first().and_then(|r| r.name.clone());
         }
         for route in gpx.routes {
+            let mut seg_pts = Vec::with_capacity(route.points.len());
             for pt in route.points {
                 let (lat, lon) = (pt.point().y(), pt.point().x());
                 let time_unix = pt.time.map(|t| {
@@ -159,6 +183,10 @@ pub fn load_gpx(path: &Path) -> Result<GpxTrack, String> {
                     lon,
                     time_unix,
                 });
+                seg_pts.push(GpsPoint { lat, lon });
+            }
+            if !seg_pts.is_empty() {
+                segments.push(seg_pts);
             }
         }
     }
@@ -177,8 +205,10 @@ pub fn load_gpx(path: &Path) -> Result<GpxTrack, String> {
     let end_unix = points.iter().filter_map(|p| p.time_unix).max();
 
     Ok(GpxTrack {
+        track_id: None,
         name,
         points,
+        segments,
         point_count,
         timed_count,
         start_unix,
@@ -186,19 +216,27 @@ pub fn load_gpx(path: &Path) -> Result<GpxTrack, String> {
     })
 }
 
-pub fn match_photos(
-    track: &GpxTrack,
+pub fn index_track(track_id: String, track: &GpxTrack) -> IndexedGpxTrack {
+    let mut timed: Vec<TimedTrackPoint> = track
+        .points
+        .iter()
+        .filter_map(|p| {
+            p.time_unix.map(|t| TimedTrackPoint {
+                lat: p.lat,
+                lon: p.lon,
+                time_unix: t,
+            })
+        })
+        .collect();
+    timed.sort_by_key(|p| p.time_unix);
+    IndexedGpxTrack { track_id, timed }
+}
+
+pub fn match_photos_indexed(
+    timed: &[TimedTrackPoint],
     photos: &[MatchRequest],
     options: &MatchOptions,
 ) -> Vec<MatchSuggestion> {
-    let mut timed: Vec<&TrackPoint> = track
-        .points
-        .iter()
-        .filter(|p| p.time_unix.is_some())
-        .collect();
-
-    timed.sort_by_key(|p| p.time_unix.unwrap());
-
     photos
         .iter()
         .map(|req| {
@@ -238,8 +276,8 @@ pub fn match_photos(
             }
 
             let max_gap = options.max_gap_seconds.max(0);
-            let first_t = timed[0].time_unix.unwrap();
-            let last_t = timed.last().unwrap().time_unix.unwrap();
+            let first_t = timed[0].time_unix;
+            let last_t = timed.last().unwrap().time_unix;
 
             // Before first track point
             if target_utc < first_t {
@@ -312,7 +350,7 @@ pub fn match_photos(
             }
 
             // Inside track range [first_t, last_t]
-            let idx = timed.partition_point(|p| p.time_unix.unwrap() <= target_utc);
+            let idx = timed.partition_point(|p| p.time_unix <= target_utc);
             let (i, j) = if idx >= timed.len() {
                 (timed.len() - 2, timed.len() - 1)
             } else if idx == 0 {
@@ -321,10 +359,10 @@ pub fn match_photos(
                 (idx - 1, idx)
             };
 
-            let p0 = timed[i];
-            let p1 = timed[j];
-            let t0 = p0.time_unix.unwrap();
-            let t1 = p1.time_unix.unwrap();
+            let p0 = &timed[i];
+            let p1 = &timed[j];
+            let t0 = p0.time_unix;
+            let t1 = p1.time_unix;
 
             if (t1 - t0) <= max_gap {
                 let span = (t1 - t0) as f64;
@@ -375,26 +413,48 @@ pub fn match_photos(
         .collect()
 }
 
+pub fn match_photos(
+    track: &GpxTrack,
+    photos: &[MatchRequest],
+    options: &MatchOptions,
+) -> Vec<MatchSuggestion> {
+    let indexed = index_track(String::new(), track);
+    match_photos_indexed(&indexed.timed, photos, options)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn make_track(pts: Vec<(f64, f64, i64)>) -> GpxTrack {
         let points: Vec<TrackPoint> = pts
-            .into_iter()
-            .map(|(lat, lon, t)| TrackPoint {
+            .iter()
+            .map(|&(lat, lon, t)| TrackPoint {
                 lat,
                 lon,
                 time_unix: Some(t),
             })
             .collect();
+        let segments = if points.is_empty() {
+            Vec::new()
+        } else {
+            vec![points
+                .iter()
+                .map(|p| GpsPoint {
+                    lat: p.lat,
+                    lon: p.lon,
+                })
+                .collect()]
+        };
         let point_count = points.len();
         let timed_count = point_count;
         let start_unix = points.first().and_then(|p| p.time_unix);
         let end_unix = points.last().and_then(|p| p.time_unix);
         GpxTrack {
+            track_id: None,
             name: Some("test_track".into()),
             points,
+            segments,
             point_count,
             timed_count,
             start_unix,
@@ -665,5 +725,57 @@ mod tests {
         assert_eq!(suggestions[0].message.as_deref(), Some("촬영 시각 없음"));
         assert!(!suggestions[1].matched);
         assert_eq!(suggestions[1].message.as_deref(), Some("촬영 시각 없음"));
+    }
+
+    #[test]
+    fn test_load_gpx_multi_segments_and_indexed_match() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("pom_gpx_seg_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let gpx_path = temp_dir.join("multi.gpx");
+        let gpx_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>Multi Seg</name>
+    <trkseg>
+      <trkpt lat="37.5000" lon="127.0000"><time>2024-05-12T00:00:00Z</time></trkpt>
+      <trkpt lat="37.5100" lon="127.0100"><time>2024-05-12T00:01:00Z</time></trkpt>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="37.6000" lon="127.1000"><time>2024-05-12T01:00:00Z</time></trkpt>
+      <trkpt lat="37.6100" lon="127.1100"><time>2024-05-12T01:01:00Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>"#;
+        std::fs::write(&gpx_path, gpx_xml).unwrap();
+
+        let track = load_gpx(&gpx_path).unwrap();
+        assert_eq!(track.segments.len(), 2);
+        assert_eq!(track.segments[0].len(), 2);
+        assert_eq!(track.segments[1].len(), 2);
+        assert_eq!(track.point_count, 4);
+
+        let indexed = index_track("t1".into(), &track);
+        let reqs = vec![MatchRequest {
+            photo_id: "p1".into(),
+            taken_at: Some("2024:05:12 00:00:30".into()),
+            taken_offset: Some("Z".into()),
+        }];
+        let opts = MatchOptions {
+            default_offset_minutes: 0,
+            clock_shift_seconds: 0,
+            max_gap_seconds: 120,
+        };
+        let res_direct = match_photos(&track, &reqs, &opts);
+        let res_indexed = match_photos_indexed(&indexed.timed, &reqs, &opts);
+        assert_eq!(res_direct.len(), 1);
+        assert_eq!(res_indexed.len(), 1);
+        assert!(res_indexed[0].matched);
+        let g1 = res_direct[0].gps.as_ref().unwrap();
+        let g2 = res_indexed[0].gps.as_ref().unwrap();
+        assert!((g1.lat - g2.lat).abs() < 1e-9);
+        assert!((g1.lon - g2.lon).abs() < 1e-9);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

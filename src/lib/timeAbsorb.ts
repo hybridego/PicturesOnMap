@@ -139,7 +139,7 @@ export function proposeTimeAbsorb(
   const targets: Array<{ photo: Photo; wall: number }> = [];
 
   for (const p of photos) {
-    const wall = parseWallClock(p.takenAt);
+    const wall = p.takenAtSec !== undefined ? p.takenAtSec : parseWallClock(p.takenAt);
     if (wall === null) continue;
     if (p.gps) {
       donorsWall.push({ photo: p, t: wall, gps: p.gps });
@@ -189,7 +189,7 @@ export function breadcrumbCoords(photos: Photo[]): GpsPoint[] {
   const timed: Array<{ gps: GpsPoint; t: number }> = [];
   for (const p of photos) {
     if (!p.gps) continue;
-    const t = parseWallClock(p.takenAt);
+    const t = p.takenAtSec !== undefined ? p.takenAtSec : parseWallClock(p.takenAt);
     if (t !== null) {
       timed.push({ gps: p.gps, t });
     }

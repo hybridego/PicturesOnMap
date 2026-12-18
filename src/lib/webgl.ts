@@ -1,5 +1,9 @@
+let cachedWebglWorks: boolean | null = null;
+let cachedSoftwareWebgl: boolean | null = null;
+
 /** True only when WebGL can clear + readPixels (not just getContext). */
 export function webglActuallyWorks(): boolean {
+  if (cachedWebglWorks !== null) return cachedWebglWorks;
   try {
     const canvas = document.createElement("canvas");
     canvas.width = 8;
@@ -12,7 +16,10 @@ export function webglActuallyWorks(): boolean {
         failIfMajorPerformanceCaveat: false,
         preserveDrawingBuffer: true,
       })) as WebGLRenderingContext | null;
-    if (!gl) return false;
+    if (!gl) {
+      cachedWebglWorks = false;
+      return false;
+    }
 
     gl.viewport(0, 0, 8, 8);
     gl.clearColor(0.2, 0.8, 0.4, 1);
@@ -22,25 +29,40 @@ export function webglActuallyWorks(): boolean {
     const drew = pixels[1] > 100; // green channel from clearColor
     const lose = gl.getExtension("WEBGL_lose_context");
     lose?.loseContext();
+    cachedWebglWorks = drew;
     return drew;
   } catch {
+    cachedWebglWorks = false;
     return false;
   }
 }
 
 /** Software / virtual GL often fetches tiles then paints a solid gray canvas. */
 export function isSoftwareWebgl(): boolean {
+  if (cachedSoftwareWebgl !== null) return cachedSoftwareWebgl;
   try {
     const canvas = document.createElement("canvas");
     const gl = canvas.getContext("webgl") as WebGLRenderingContext | null;
-    if (!gl) return true;
+    if (!gl) {
+      cachedSoftwareWebgl = true;
+      return true;
+    }
     const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-    if (!dbg) return false;
+    if (!dbg) {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      cachedSoftwareWebgl = false;
+      return false;
+    }
     const renderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? "");
-    return /swiftshader|llvmpipe|softpipe|software|virtualbox|microsoft basic render/i.test(
-      renderer,
-    );
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    const isSw =
+      /swiftshader|llvmpipe|softpipe|software|virtualbox|microsoft basic render/i.test(
+        renderer,
+      );
+    cachedSoftwareWebgl = isSw;
+    return isSw;
   } catch {
+    cachedSoftwareWebgl = false;
     return false;
   }
 }

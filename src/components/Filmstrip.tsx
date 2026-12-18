@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FilmstripSort, Photo } from "../lib/types";
+import { createPortal } from "react-dom";
+import type { FilmstripFilter, FilmstripSort, Photo } from "../lib/types";
 import {
   cancelPlaceDrag,
   idsForFilmstripDrag,
@@ -25,15 +26,25 @@ type Props = {
   photos: Photo[];
   selectedIds: Set<string>;
   selectedPhoto?: Photo | null;
-  unplacedOnly: boolean;
-  onToggleUnplaced: (v: boolean) => void;
+  filterMode?: FilmstripFilter;
+  onFilterModeChange?: (mode: FilmstripFilter) => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (q: string) => void;
+  unplacedOnly?: boolean;
+  onToggleUnplaced?: (v: boolean) => void;
   onSelect: (id: string, opts: { additive?: boolean; range?: boolean }) => void;
   onClearSelection?: () => void;
   onFlyTo: (id: string) => void;
+  onQuickView?: (id: string) => void;
   onClearLocations: (ids: string[]) => void;
+  onClearDirection?: (ids: string[]) => void;
+  onRevertToDisk?: (ids: string[]) => void;
+  onRemoveFromSession?: (ids: string[]) => void;
+  onClearAll?: () => void;
   onCopyGps: (id: string) => void;
   onRevealInFinder: (path: string) => void;
   totalCount: number;
+  dirtyCount?: number;
   sort?: FilmstripSort;
   onSortChange?: (sort: FilmstripSort) => void;
   revealPhotoRequest?: RevealPhotoRequest | null;
@@ -56,19 +67,43 @@ export const Filmstrip = memo(function Filmstrip({
   photos,
   selectedIds,
   selectedPhoto = null,
-  unplacedOnly,
+  filterMode,
+  onFilterModeChange,
+  searchQuery = "",
+  onSearchQueryChange,
+  unplacedOnly = false,
   onToggleUnplaced,
   onSelect,
   onClearSelection,
   onFlyTo,
+  onQuickView,
   onClearLocations,
+  onClearDirection,
+  onRevertToDisk,
+  onRemoveFromSession,
+  onClearAll,
   onCopyGps,
   onRevealInFinder,
   totalCount,
+  dirtyCount = 0,
   sort = "taken",
   onSortChange,
   revealPhotoRequest = null,
 }: Props) {
+  const effectiveFilter: FilmstripFilter =
+    filterMode ?? (unplacedOnly ? "unplaced" : "all");
+  const isFiltered =
+    effectiveFilter !== "all" || searchQuery.trim().length > 0;
+  const applyFilterMode = useCallback(
+    (next: FilmstripFilter) => {
+      if (onFilterModeChange) {
+        onFilterModeChange(next);
+      } else {
+        onToggleUnplaced?.(next === "unplaced");
+      }
+    },
+    [onFilterModeChange, onToggleUnplaced],
+  );
   const dockRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const pointerDragRef = useRef<{
@@ -445,23 +480,113 @@ export const Filmstrip = memo(function Filmstrip({
     return () => el.removeEventListener("wheel", onWheel);
   }, [hasPhotos]);
 
+  // Horizontal virtualization for large filmstrips (> 60 photos)
+  const [scrollState, setScrollState] = useState({ left: 0, width: 1280 });
+  const virtualize = photos.length > 60;
+  const gapPx = isCompact ? 2 : 4;
+  const itemOuterWidth = thumbWidth + 8;
+  const itemStride = itemOuterWidth + gapPx;
+
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el || !virtualize) return;
+    let raf = 0;
+    const sync = () => {
+      const nextLeft = el.scrollLeft;
+      const nextWidth = el.clientWidth || 1280;
+      setScrollState((prev) =>
+        Math.abs(prev.left - nextLeft) < 8 && prev.width === nextWidth
+          ? prev
+          : { left: nextLeft, width: nextWidth },
+      );
+    };
+    sync();
+    const onScroll = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        sync();
+      });
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => sync())
+        : null;
+    ro?.observe(el);
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      el.removeEventListener("scroll", onScroll);
+      ro?.disconnect();
+    };
+  }, [virtualize, hasPhotos]);
+
+  const startIdx = virtualize
+    ? Math.max(0, Math.floor(Math.max(0, scrollState.left - 8) / itemStride) - 10)
+    : 0;
+  const endIdx = virtualize
+    ? Math.min(
+        photos.length,
+        Math.ceil((scrollState.left + scrollState.width) / itemStride) + 10,
+      )
+    : photos.length;
+  const visibleSlice = virtualize ? photos.slice(startIdx, endIdx) : photos;
+  const leftSpacerWidth =
+    virtualize && startIdx > 0 ? Math.max(0, startIdx * itemStride - gapPx) : 0;
+  const rightSpacerWidth =
+    virtualize && endIdx < photos.length
+      ? Math.max(0, (photos.length - endIdx) * itemStride - gapPx)
+      : 0;
+
+  const photosListRef = useRef(photos);
+  photosListRef.current = photos;
+  const itemStrideRef = useRef(itemStride);
+  itemStrideRef.current = itemStride;
+  const itemOuterWidthRef = useRef(itemOuterWidth);
+  itemOuterWidthRef.current = itemOuterWidth;
+
   // Auto-scroll target thumbnail into view on map pin/cluster click, arrow keys, or Undo/Redo.
   useEffect(() => {
     if (!revealPhotoRequest || !stripRef.current) return;
+    const strip = stripRef.current;
     const safeId =
       typeof CSS !== "undefined" && typeof CSS.escape === "function"
         ? CSS.escape(revealPhotoRequest.id)
         : revealPhotoRequest.id.replace(/["\\]/g, "\\$&");
-    const target = stripRef.current.querySelector<HTMLElement>(
+    const target = strip.querySelector<HTMLElement>(
       `[data-photo-id="${safeId}"]`,
     );
     const reduceMotion =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    target?.scrollIntoView({
+    if (target) {
+      target.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "nearest",
+        inline: revealPhotoRequest.mode,
+      });
+      return;
+    }
+    const idx = photosListRef.current.findIndex(
+      (p) => p.id === revealPhotoRequest.id,
+    );
+    if (idx < 0) return;
+    const stride = itemStrideRef.current;
+    const outerW = itemOuterWidthRef.current;
+    const itemLeft = 8 + idx * stride;
+    const curLeft = strip.scrollLeft;
+    const viewW = strip.clientWidth;
+    let nextLeft = curLeft;
+    if (revealPhotoRequest.mode === "center") {
+      nextLeft = Math.max(0, itemLeft - (viewW - outerW) / 2);
+    } else if (itemLeft < curLeft) {
+      nextLeft = itemLeft;
+    } else if (itemLeft + outerW > curLeft + viewW) {
+      nextLeft = itemLeft + outerW - viewW;
+    }
+    strip.scrollTo({
+      left: nextLeft,
       behavior: reduceMotion ? "auto" : "smooth",
-      block: "nearest",
-      inline: revealPhotoRequest.mode,
     });
   }, [revealPhotoRequest]);
 
@@ -560,11 +685,35 @@ export const Filmstrip = memo(function Filmstrip({
     if (!contextMenu) return [];
     const p = contextMenu.photo;
     const isPlaced = !!p.gps;
+    const isPartOfMulti = selectedIds.has(p.id) && selectedIds.size > 1;
+    const targetPhotos = isPartOfMulti
+      ? photos.filter((item) => selectedIds.has(item.id))
+      : [p];
+    const targetIds = targetPhotos.map((item) => item.id);
+    const placedTargetIds = targetPhotos
+      .filter((item) => item.gps != null)
+      .map((item) => item.id);
+    const directionTargetIds = targetPhotos
+      .filter((item) => item.gps != null && item.direction != null)
+      .map((item) => item.id);
+    const dirtyTargetIds = targetPhotos
+      .filter((item) => item.dirty)
+      .map((item) => item.id);
+
     const items: ContextMenuItem[] = [];
+
+    if (onQuickView) {
+      items.push({
+        label: "크게 보기",
+        shortcut: "Space",
+        onClick: () => onQuickView(p.id),
+      });
+    }
 
     if (isPlaced) {
       items.push({
         label: "위치로 이동",
+        dividerBefore: !!onQuickView,
         onClick: () => onFlyTo(p.id),
       });
       items.push({
@@ -572,35 +721,61 @@ export const Filmstrip = memo(function Filmstrip({
         shortcut: "⌘⇧C",
         onClick: () => onCopyGps(p.id),
       });
+      if (onClearDirection && directionTargetIds.length > 0) {
+        items.push({
+          label: "촬영 방향 지우기",
+          onClick: () => onClearDirection(directionTargetIds),
+        });
+      }
+      if (onRevertToDisk && dirtyTargetIds.length > 0) {
+        items.push({
+          label: "원래 위치로 되돌리기",
+          onClick: () => onRevertToDisk(dirtyTargetIds),
+        });
+      }
       items.push({
         label: "위치 지우기",
         shortcut: "⌫",
         danger: true,
-        onClick: () => {
-          const isPartOfMulti = selectedIds.has(p.id) && selectedIds.size > 1;
-          const targetIds = isPartOfMulti
-            ? photos
-                .filter((item) => selectedIds.has(item.id) && item.gps)
-                .map((item) => item.id)
-            : [p.id];
-          onClearLocations(targetIds);
-        },
+        onClick: () =>
+          onClearLocations(placedTargetIds.length ? placedTargetIds : [p.id]),
+      });
+    } else if (onRevertToDisk && dirtyTargetIds.length > 0) {
+      items.push({
+        label: "원래 위치로 되돌리기",
+        dividerBefore: !!onQuickView,
+        onClick: () => onRevertToDisk(dirtyTargetIds),
+      });
+    }
+
+    if (onRemoveFromSession) {
+      items.push({
+        label:
+          targetIds.length > 1
+            ? `목록에서 제외 (${targetIds.length}장)`
+            : "목록에서 제외",
+        dividerBefore: true,
+        onClick: () => onRemoveFromSession(targetIds),
       });
     }
 
     items.push({
       label: "Finder에서 보기",
-      dividerBefore: isPlaced,
+      dividerBefore: !onRemoveFromSession && (isPlaced || dirtyTargetIds.length > 0),
       onClick: () => onRevealInFinder(p.path),
     });
 
     return items;
   }, [
     contextMenu,
+    onClearDirection,
     onClearLocations,
     onCopyGps,
     onFlyTo,
+    onQuickView,
+    onRemoveFromSession,
     onRevealInFinder,
+    onRevertToDisk,
     photos,
     selectedIds,
   ]);
@@ -650,7 +825,7 @@ export const Filmstrip = memo(function Filmstrip({
           </span>
           <span className="shrink-0 rounded-[3px] border border-[var(--pom-line)]/70 bg-[#1a1a1d] px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums text-[var(--pom-ink)]">
             {photos.length}
-            {unplacedOnly ? ` / ${totalCount}` : ""}장
+            {isFiltered ? ` / ${totalCount}` : ""}장
           </span>
           {selectedIds.size > 0 && (
             <button
@@ -667,6 +842,17 @@ export const Filmstrip = memo(function Filmstrip({
               >
                 ×
               </span>
+            </button>
+          )}
+          {totalCount > 0 && onClearAll && (
+            <button
+              type="button"
+              data-testid="pom-clear-all"
+              onClick={onClearAll}
+              title="불러온 사진 목록 비우기 (원본 파일은 삭제되지 않음)"
+              className="hidden h-[20px] shrink-0 items-center rounded-[3px] border border-[var(--pom-line)]/80 bg-[#1a1a1d] px-1.5 text-[10.5px] leading-none text-[var(--pom-muted)] transition hover:border-[#52525a] hover:bg-[var(--pom-control)] hover:text-[var(--pom-ink)] sm:inline-flex"
+            >
+              비우기
             </button>
           )}
 
@@ -702,6 +888,40 @@ export const Filmstrip = memo(function Filmstrip({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {onSearchQueryChange && (
+            <div className="hidden h-[20px] w-[124px] items-center gap-1 rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-bg)] px-1.5 focus-within:border-[var(--pom-accent)] lg:flex">
+              <input
+                type="text"
+                data-testid="pom-filmstrip-search"
+                aria-label="파일명 필터"
+                value={searchQuery}
+                onChange={(e) => onSearchQueryChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (searchQuery) {
+                      onSearchQueryChange("");
+                    } else {
+                      e.currentTarget.blur();
+                    }
+                  }
+                }}
+                placeholder="파일명 필터"
+                className="min-w-0 flex-1 bg-transparent text-[10.5px] leading-none text-[var(--pom-ink)] outline-none placeholder:text-[var(--pom-subtle)]"
+              />
+              {searchQuery.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="파일명 필터 지우기"
+                  onClick={() => onSearchQueryChange("")}
+                  className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[2px] text-[10px] leading-none text-[var(--pom-muted)] hover:bg-[var(--pom-control)] hover:text-white"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          )}
           {onSortChange && (
             <div className="flex h-[20px] items-center rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-bg)] p-[1px] text-[11px] text-[var(--pom-muted)]">
               <button
@@ -728,21 +948,47 @@ export const Filmstrip = memo(function Filmstrip({
               </button>
             </div>
           )}
-          <label
-            className={`inline-flex h-[20px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[3px] border px-2 text-[11px] leading-none transition ${
-              unplacedOnly
-                ? "border-[var(--pom-map-accent)]/55 bg-[var(--pom-map-accent)]/16 font-medium text-[var(--pom-map-accent-bright)]"
-                : "border-[var(--pom-line)] bg-[var(--pom-control)]/70 text-[var(--pom-muted)] hover:bg-[var(--pom-control)] hover:text-[var(--pom-ink)]"
-            }`}
+          <div
+            role="group"
+            aria-label="필름스트립 필터"
+            className="flex h-[20px] items-center rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-bg)] p-[1px] text-[11px] text-[var(--pom-muted)]"
           >
-            <input
-              type="checkbox"
-              checked={unplacedOnly}
-              onChange={(e) => onToggleUnplaced(e.target.checked)}
-              className="h-3 w-3 accent-[var(--pom-map-accent)]"
-            />
-            미배치만 보기
-          </label>
+            {(
+              [
+                ["all", "전체", "모든 사진 보기"],
+                ["unplaced", "미배치", "위치 없는 사진만 보기"],
+                [
+                  "unsaved",
+                  "미저장",
+                  dirtyCount > 0
+                    ? `저장하지 않은 변경 ${dirtyCount}장만 보기`
+                    : "저장하지 않은 사진만 보기",
+                ],
+              ] as const
+            ).map(([mode, label, tip]) => {
+              const active = effectiveFilter === mode;
+              const isAmber = active && mode !== "all";
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  data-testid={`pom-filter-${mode}`}
+                  aria-pressed={active}
+                  title={tip}
+                  onClick={() => applyFilterMode(mode)}
+                  className={`h-full whitespace-nowrap rounded-[2px] px-2 leading-none transition ${
+                    isAmber
+                      ? "bg-[var(--pom-map-accent)]/20 font-medium text-[var(--pom-map-accent-bright)]"
+                      : active
+                        ? "bg-[var(--pom-control-active)] font-medium text-[var(--pom-ink-strong)]"
+                        : "hover:text-[var(--pom-ink)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -754,14 +1000,28 @@ export const Filmstrip = memo(function Filmstrip({
             isCompact ? "gap-0.5 text-[11.5px]" : "gap-1 text-xs"
           }`}
         >
-          {unplacedOnly && totalCount > 0 ? (
+          {isFiltered && totalCount > 0 ? (
             <>
               <span className="text-[var(--pom-muted)]">
-                미배치 사진이 없습니다
+                {effectiveFilter === "unplaced"
+                  ? "미배치 사진이 없습니다"
+                  : effectiveFilter === "unsaved"
+                    ? "저장하지 않은 사진이 없습니다"
+                    : "일치하는 사진이 없습니다"}
               </span>
-              <span className="text-[11px]">
-                전체 {totalCount}장은 필터를 끄면 다시 보입니다
-              </span>
+              <div className="flex items-center gap-2 text-[11px]">
+                <span>전체 {totalCount}장은 필터를 끄면 다시 보입니다</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    applyFilterMode("all");
+                    onSearchQueryChange?.("");
+                  }}
+                  className="rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-control)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--pom-ink)] transition hover:bg-[var(--pom-control-hover)]"
+                >
+                  필터 초기화
+                </button>
+              </div>
             </>
           ) : (
             "가져온 사진이 여기에 나타납니다"
@@ -771,6 +1031,7 @@ export const Filmstrip = memo(function Filmstrip({
         <div
           ref={stripRef}
           data-testid="pom-filmstrip-list"
+          data-has-selection={hasAnySelection ? "true" : "false"}
           onClick={(e) => {
             if (e.target === e.currentTarget && selectedIds.size > 0) {
               onClearSelection?.();
@@ -780,12 +1041,18 @@ export const Filmstrip = memo(function Filmstrip({
             isCompact ? "gap-0.5" : "gap-1"
           }`}
         >
-          {photos.map((photo) => (
+          {leftSpacerWidth > 0 && (
+            <div
+              aria-hidden
+              style={{ width: leftSpacerWidth, height: 1, flexShrink: 0 }}
+            />
+          )}
+          {visibleSlice.map((photo, localIdx) => (
             <FilmstripItem
               key={photo.id}
               photo={photo}
               selected={selectedIds.has(photo.id)}
-              hasAnySelection={hasAnySelection}
+              deferred={startIdx + localIdx >= 16}
               thumbWidth={thumbWidth}
               thumbHeight={effectiveThumbHeight}
               onPointerDown={handleThumbPointerDown}
@@ -797,17 +1064,25 @@ export const Filmstrip = memo(function Filmstrip({
               onFlyOne={handleFlyOne}
             />
           ))}
+          {rightSpacerWidth > 0 && (
+            <div
+              aria-hidden
+              style={{ width: rightSpacerWidth, height: 1, flexShrink: 0 }}
+            />
+          )}
         </div>
       )}
 
-      {contextMenu && (
-        <ContextMenu
-          x={contextMenu.x}
-          y={contextMenu.y}
-          items={contextMenuItems}
-          onClose={() => setContextMenu(null)}
-        />
-      )}
+      {contextMenu &&
+        createPortal(
+          <ContextMenu
+            x={contextMenu.x}
+            y={contextMenu.y}
+            items={contextMenuItems}
+            onClose={() => setContextMenu(null)}
+          />,
+          document.body,
+        )}
     </div>
   );
 });
@@ -815,7 +1090,7 @@ export const Filmstrip = memo(function Filmstrip({
 type ItemProps = {
   photo: Photo;
   selected: boolean;
-  hasAnySelection: boolean;
+  deferred: boolean;
   thumbWidth: number;
   thumbHeight: number;
   onPointerDown: (
@@ -833,7 +1108,7 @@ type ItemProps = {
 const FilmstripItem = memo(function FilmstripItem({
   photo,
   selected,
-  hasAnySelection,
+  deferred,
   thumbWidth,
   thumbHeight,
   onPointerDown,
@@ -852,19 +1127,15 @@ const FilmstripItem = memo(function FilmstripItem({
     <div
       data-photo-id={photo.id}
       data-selected={selected ? "true" : "false"}
-      className="pom-film-item group shrink-0 p-[4px]"
-      style={{
-        containIntrinsicSize: `${thumbWidth + 8}px ${thumbHeight + 8}px`,
-      }}
+      className={`pom-film-item group shrink-0 p-[4px]${deferred ? " pom-film-item-deferred" : ""}`}
+      style={
+        deferred
+          ? { containIntrinsicSize: `auto ${thumbWidth + 8}px auto ${thumbHeight + 8}px` }
+          : undefined
+      }
       onContextMenu={(e) => onContextMenu(photo, e)}
     >
-      <div
-        className={`relative transition-opacity duration-150 ${
-          hasAnySelection && !selected
-            ? "opacity-70 hover:opacity-100 focus-within:opacity-100"
-            : "opacity-100"
-        }`}
-      >
+      <div className="pom-film-cell relative transition-opacity duration-150">
         {/* Classic Lightroom Classic slide matte cell with unmistakable Adobe Blue selection */}
         <button
           type="button"
@@ -896,7 +1167,7 @@ const FilmstripItem = memo(function FilmstripItem({
               selected ? "ring-1 ring-white/85" : ""
             }`}
           >
-            <FilmstripThumb photo={photo} compact={compact} />
+            <FilmstripThumb photo={photo} compact={compact} deferred={deferred} />
           </div>
         </button>
 
@@ -1001,9 +1272,11 @@ const FilmstripItem = memo(function FilmstripItem({
 function FilmstripThumb({
   photo,
   compact,
+  deferred,
 }: {
   photo: Photo;
   compact: boolean;
+  deferred: boolean;
 }) {
   const [imgError, setImgError] = useState(false);
   const formatLabel = photo.format.toUpperCase();
@@ -1037,7 +1310,7 @@ function FilmstripThumb({
     <img
       src={photo.thumbUrl}
       alt={photo.name}
-      loading="lazy"
+      loading={deferred ? "lazy" : "eager"}
       decoding="async"
       className="pom-film-thumb-img pointer-events-none h-full w-full select-none object-cover transition duration-150 group-hover:brightness-[1.04]"
       draggable={false}

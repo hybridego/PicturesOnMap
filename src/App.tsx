@@ -3,6 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { Header } from "./components/Header";
 import { AddressSearch, type GeocodeHit } from "./components/AddressSearch";
 import { MapCanvas } from "./components/MapCanvas";
@@ -18,6 +19,7 @@ import { ShortcutHelpModal } from "./components/ShortcutHelpModal";
 import { usePhotos } from "./hooks/usePhotos";
 import { loadSettings, saveSettings } from "./lib/settings";
 import { computeClusterMoveUpdates } from "./lib/markerLayout";
+import { parseCoordinateInput } from "./lib/coords";
 import { proposeTimeAbsorb } from "./lib/timeAbsorb";
 import { cancelPlaceDrag, getPlaceDrag } from "./lib/placeDrag";
 import {
@@ -104,6 +106,14 @@ export default function App() {
   const [gpxMatching, setGpxMatching] = useState(false);
   const gpxMatchSeqRef = useRef(0);
   const [quickViewOpen, setQuickViewOpen] = useState(false);
+  const [quickViewPinned, setQuickViewPinned] = useState(false);
+  const quickViewPinnedRef = useRef(quickViewPinned);
+  quickViewPinnedRef.current = quickViewPinned;
+  const [pinContextMenu, setPinContextMenu] = useState<{
+    x: number;
+    y: number;
+    ids: string[];
+  } | null>(null);
   const [absorbOpen, setAbsorbOpen] = useState(false);
   const [absorbClockShift, setAbsorbClockShift] = useState(0);
   const [absorbProposals, setAbsorbProposals] = useState<AbsorbProposal[]>([]);
@@ -121,6 +131,17 @@ export default function App() {
   const gpxLine = useMemo<GpsPoint[] | null>(() => {
     if (!gpxTrack || gpxTrack.points.length === 0) return null;
     return gpxTrack.points.map((p) => ({ lat: p.lat, lon: p.lon }));
+  }, [gpxTrack]);
+
+  const gpxSegments = useMemo<GpsPoint[][] | null>(() => {
+    if (!gpxTrack) return null;
+    if (gpxTrack.segments && gpxTrack.segments.length > 0) {
+      return gpxTrack.segments;
+    }
+    if (gpxTrack.points.length > 0) {
+      return [gpxTrack.points.map((p) => ({ lat: p.lat, lon: p.lon }))];
+    }
+    return null;
   }, [gpxTrack]);
 
   const placing = useMemo(
@@ -286,14 +307,29 @@ export default function App() {
             setIsDraggingOver(false);
             const paths = event.payload.paths;
             if (paths?.length) {
-              void apiRef.current.importFromPaths(paths).then((loaded) => {
-                const points = loaded
-                  .map((p) => p.gps)
-                  .filter((g): g is GpsPoint => g !== null);
-                if (points.length > 0) {
-                  setFitRequest({ points, nonce: ++fitNonceRef.current });
-                }
-              });
+              const gpxPaths = paths.filter((p) => /\.gpx$/i.test(p));
+              const mediaPaths = paths.filter((p) => !/\.gpx$/i.test(p));
+              if (gpxPaths.length > 0) {
+                void loadGpxTrack(gpxPaths[0])
+                  .then((track) => {
+                    setGpxTrack(track);
+                    setGpxSuggestions(null);
+                    setToast(`GPX 로드: ${track.pointCount}포인트`);
+                  })
+                  .catch((e) => {
+                    setToast(e instanceof Error ? e.message : String(e));
+                  });
+              }
+              if (mediaPaths.length > 0) {
+                void apiRef.current.importFromPaths(mediaPaths).then((loaded) => {
+                  const points = loaded
+                    .map((p) => p.gps)
+                    .filter((g): g is GpsPoint => g !== null);
+                  if (points.length > 0) {
+                    setFitRequest({ points, nonce: ++fitNonceRef.current });
+                  }
+                });
+              }
             }
           }
         });
@@ -414,28 +450,55 @@ export default function App() {
       // Paste GPS: ⌘⇧V / Ctrl+Shift+V
       if (mod && e.shiftKey && e.key.toLowerCase() === "v") {
         e.preventDefault();
-        const n = api.pasteGpsToSelection();
-        setToast(
-          n > 0
-            ? `${n}장에 좌표 붙여넣기`
-            : api.gpsClipboard
-              ? "붙여넣을 사진을 선택하세요"
-              : "먼저 좌표를 복사하세요 (⌘/Ctrl+Shift+C)",
-        );
+        if (api.gpsClipboard) {
+          const n = api.pasteGpsToSelection();
+          setToast(
+            n > 0 ? `${n}장에 좌표 붙여넣기` : "붙여넣을 사진을 선택하세요",
+          );
+          return;
+        }
+        if (navigator.clipboard?.readText) {
+          void navigator.clipboard
+            .readText()
+            .then((text) => {
+              const parsed = parseCoordinateInput(text);
+              if (parsed) {
+                const n = apiRef.current.pasteGpsToSelection(parsed);
+                setToast(
+                  n > 0
+                    ? `${n}장에 좌표 붙여넣기`
+                    : "붙여넣을 사진을 선택하세요",
+                );
+              } else {
+                setToast("먼저 좌표를 복사하세요 (⌘/Ctrl+Shift+C)");
+              }
+            })
+            .catch(() => {
+              setToast("먼저 좌표를 복사하세요 (⌘/Ctrl+Shift+C)");
+            });
+          return;
+        }
+        setToast("먼저 좌표를 복사하세요 (⌘/Ctrl+Shift+C)");
         return;
       }
 
       // Quickview: Space press-and-hold
       if (e.code === "Space" && !e.repeat) {
+        if (quickViewPinnedRef.current) return;
         if (api.selectedPhotos.length === 0) return;
         e.preventDefault();
         setQuickViewOpen(true);
         return;
       }
 
-      // Escape: clear selection (only if no place-drag in progress and context menu didn't handle it)
+      // Escape: close pinned QuickView first, otherwise clear selection
       if (e.key === "Escape") {
         if (e.defaultPrevented) return;
+        if (quickViewPinnedRef.current) {
+          e.preventDefault();
+          setQuickViewPinned(false);
+          return;
+        }
         if (getPlaceDrag()) return;
         if (api.selectedIds.size > 0) {
           e.preventDefault();
@@ -569,13 +632,36 @@ export default function App() {
       if (e.code === "Space") setQuickViewOpen(false);
     };
     const onBlur = () => setQuickViewOpen(false);
+    const onPaste = (e: ClipboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      if (isModalOpenRef.current || shortcutHelpOpenRef.current) return;
+      const text = e.clipboardData?.getData("text/plain");
+      if (!text) return;
+      const parsed = parseCoordinateInput(text);
+      if (!parsed) return;
+      e.preventDefault();
+      const api = apiRef.current;
+      if (api.selectedIds.size > 0) {
+        const n = api.pasteGpsToSelection(parsed);
+        if (n > 0) {
+          setToast(
+            `${n}장에 좌표 붙여넣기 (${parsed.lat.toFixed(5)}, ${parsed.lon.toFixed(5)})`,
+          );
+        }
+      } else {
+        setFlyToRequest({ gps: parsed, nonce: ++flyNonceRef.current });
+        setToast(`좌표로 이동: ${parsed.lat.toFixed(5)}, ${parsed.lon.toFixed(5)}`);
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("paste", onPaste);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("paste", onPaste);
     };
   }, [handleRedo, handleUndo, requestReveal]);
 
@@ -771,6 +857,101 @@ export default function App() {
     );
   }, []);
 
+  const handleClearDirection = useCallback((ids: string[]) => {
+    const n = apiRef.current.clearDirectionForIds(ids);
+    if (n > 0) {
+      setToast(n === 1 ? "촬영 방향 지움" : `${n}장 촬영 방향 지움`);
+    }
+  }, []);
+
+  const handleRevertToDisk = useCallback((ids: string[]) => {
+    const n = apiRef.current.revertPhotosToDisk(ids);
+    if (n > 0) {
+      setToast(
+        n === 1
+          ? "저장 전 원래 위치로 되돌림"
+          : `${n}장을 원래 위치로 되돌림`,
+      );
+    }
+  }, []);
+
+  const confirmDiscardIfDirty = useCallback(
+    async (dirtyTargetsCount: number, message: string): Promise<boolean> => {
+      if (dirtyTargetsCount === 0) return true;
+      if (isTauri()) {
+        return ask(message, {
+          title: "PicturesOnMap",
+          kind: "warning",
+          okLabel: "제외",
+          cancelLabel: "취소",
+        });
+      }
+      return window.confirm(message);
+    },
+    [],
+  );
+
+  const handleRemoveFromSession = useCallback(
+    async (ids: string[]) => {
+      const idSet = new Set(ids);
+      const targets = apiRef.current.photos.filter((p) => idSet.has(p.id));
+      if (targets.length === 0) return;
+      const dirtyTargets = targets.filter((p) => p.dirty).length;
+      const ok = await confirmDiscardIfDirty(
+        dirtyTargets,
+        `저장하지 않은 위치 변경 ${dirtyTargets}장이 포함되어 있습니다. 목록에서 제외할까요? (원본 파일은 삭제되지 않습니다)`,
+      );
+      if (!ok) return;
+      const removed = apiRef.current.removePhotosFromSession(ids);
+      if (removed > 0) {
+        setToast(`${removed}장을 목록에서 제외했습니다`);
+      }
+    },
+    [confirmDiscardIfDirty],
+  );
+
+  const handleClearAll = useCallback(async () => {
+    const total = apiRef.current.photos.length;
+    if (total === 0) return;
+    const dirty = apiRef.current.dirtyCount;
+    const ok = await confirmDiscardIfDirty(
+      dirty,
+      `저장하지 않은 위치 변경 ${dirty}장이 있습니다. 목록을 모두 비울까요? (원본 파일은 삭제되지 않습니다)`,
+    );
+    if (!ok) return;
+    apiRef.current.clearAllPhotos();
+    setQuickViewPinned(false);
+    setToast("사진 목록을 비웠습니다");
+  }, [confirmDiscardIfDirty]);
+
+  const handleOpenQuickView = useCallback((id: string) => {
+    apiRef.current.selectPhoto(id, { additive: false });
+    setQuickViewPinned(true);
+  }, []);
+
+  const handlePinContextMenu = useCallback(
+    (ids: string[], x: number, y: number) => {
+      if (ids.length === 0) return;
+      const selected = apiRef.current.selectedIds;
+      const alreadyAllSelected =
+        ids.length > 1
+          ? ids.every((id) => selected.has(id))
+          : selected.has(ids[0]);
+      if (!alreadyAllSelected) {
+        apiRef.current.selectMany(ids);
+        requestReveal(ids[0], "center");
+      }
+      setPinContextMenu({ x, y, ids });
+    },
+    [requestReveal],
+  );
+
+  const handleFitGpxTrack = useCallback(() => {
+    if (gpxLine && gpxLine.length > 0) {
+      fitToPoints(gpxLine);
+    }
+  }, [gpxLine, fitToPoints]);
+
   const handleCopyGps = useCallback((id: string) => {
     const gps = apiRef.current.copyGpsFromSelection(id);
     setToast(
@@ -835,6 +1016,103 @@ export default function App() {
 
   const activeToast = photosApi.importError ?? toast;
 
+  const pinContextMenuItems = useMemo((): ContextMenuItem[] => {
+    if (!pinContextMenu) return [];
+    const idSet = new Set(pinContextMenu.ids);
+    const selectedSet = photosApi.selectedIds;
+    const useMultiSelection =
+      pinContextMenu.ids.some((id) => selectedSet.has(id)) &&
+      selectedSet.size > pinContextMenu.ids.length;
+    const targetPhotos = useMultiSelection
+      ? photosApi.photos.filter((p) => selectedSet.has(p.id))
+      : photosApi.photos.filter((p) => idSet.has(p.id));
+    if (targetPhotos.length === 0) return [];
+
+    const lead = targetPhotos[0];
+    const targetIds = targetPhotos.map((p) => p.id);
+    const placedIds = targetPhotos.filter((p) => p.gps).map((p) => p.id);
+    const dirIds = targetPhotos
+      .filter((p) => p.gps && p.direction != null)
+      .map((p) => p.id);
+    const dirtyIds = targetPhotos.filter((p) => p.dirty).map((p) => p.id);
+
+    const items: ContextMenuItem[] = [
+      {
+        label: "크게 보기",
+        shortcut: "Space",
+        onClick: () => handleOpenQuickView(lead.id),
+      },
+    ];
+    if (placedIds.length > 0) {
+      items.push({
+        label: "위치로 이동",
+        dividerBefore: true,
+        onClick: () => handleFlyTo(lead.id),
+      });
+      items.push({
+        label: "좌표 복사",
+        shortcut: "⌘⇧C",
+        onClick: () => handleCopyGps(lead.id),
+      });
+    }
+    if (dirIds.length > 0) {
+      items.push({
+        label:
+          dirIds.length > 1
+            ? `촬영 방향 지우기 (${dirIds.length}장)`
+            : "촬영 방향 지우기",
+        onClick: () => handleClearDirection(dirIds),
+      });
+    }
+    if (dirtyIds.length > 0) {
+      items.push({
+        label:
+          dirtyIds.length > 1
+            ? `원래 위치로 되돌리기 (${dirtyIds.length}장)`
+            : "원래 위치로 되돌리기",
+        onClick: () => handleRevertToDisk(dirtyIds),
+      });
+    }
+    if (placedIds.length > 0) {
+      items.push({
+        label:
+          placedIds.length > 1
+            ? `위치 지우기 (${placedIds.length}장)`
+            : "위치 지우기",
+        shortcut: "⌫",
+        danger: true,
+        onClick: () => handleClearLocations(placedIds),
+      });
+    }
+    items.push({
+      label:
+        targetIds.length > 1
+          ? `목록에서 제외 (${targetIds.length}장)`
+          : "목록에서 제외",
+      dividerBefore: true,
+      onClick: () => void handleRemoveFromSession(targetIds),
+    });
+    if (targetPhotos.length === 1) {
+      items.push({
+        label: "Finder에서 보기",
+        onClick: () => void handleRevealInFinder(lead.path),
+      });
+    }
+    return items;
+  }, [
+    handleClearDirection,
+    handleClearLocations,
+    handleCopyGps,
+    handleFlyTo,
+    handleOpenQuickView,
+    handleRemoveFromSession,
+    handleRevealInFinder,
+    handleRevertToDisk,
+    photosApi.photos,
+    photosApi.selectedIds,
+    pinContextMenu,
+  ]);
+
   return (
     <div
       ref={rootRef}
@@ -854,6 +1132,7 @@ export default function App() {
         placing={placing}
         showBreadcrumb={settings.showBreadcrumb}
         gpxLine={gpxLine}
+        gpxSegments={gpxSegments}
         onMapClick={handleMapClick}
         onClusterClick={handleClusterClick}
         onClusterMove={handleClusterMove}
@@ -861,6 +1140,7 @@ export default function App() {
         onPinMove={handlePinMove}
         onDropPhotos={handleDropPhotos}
         onDirectionChange={handleDirectionChange}
+        onPinContextMenu={handlePinContextMenu}
       />
 
       {/* Layer 20: Docked Adobe Lightroom Classic Shell — guarantees zero Header/Toolbar/Filmstrip overlap */}
@@ -957,6 +1237,7 @@ export default function App() {
                 apiRef.current.applyGpsMap(updates);
                 setToast(`${Object.keys(updates).length}장에 GPX 좌표 적용`);
               }}
+              onFitTrack={handleFitGpxTrack}
               onClose={() => {
                 setGpxTrack(null);
                 setGpxSuggestions(null);
@@ -1017,15 +1298,25 @@ export default function App() {
           photos={photosApi.visiblePhotos}
           selectedIds={photosApi.selectedIds}
           selectedPhoto={singleSelectedPhoto}
+          filterMode={photosApi.filterMode}
+          onFilterModeChange={photosApi.setFilterMode}
+          searchQuery={photosApi.searchQuery}
+          onSearchQueryChange={photosApi.setSearchQuery}
           unplacedOnly={photosApi.unplacedOnly}
           onToggleUnplaced={photosApi.setUnplacedOnly}
           onSelect={photosApi.selectPhoto}
           onClearSelection={photosApi.clearSelection}
           onFlyTo={handleFlyTo}
+          onQuickView={handleOpenQuickView}
           onClearLocations={handleClearLocations}
+          onClearDirection={handleClearDirection}
+          onRevertToDisk={handleRevertToDisk}
+          onRemoveFromSession={handleRemoveFromSession}
+          onClearAll={handleClearAll}
           onCopyGps={handleCopyGps}
           onRevealInFinder={handleRevealInFinder}
           totalCount={photosApi.photos.length}
+          dirtyCount={photosApi.dirtyCount}
           sort={settings.filmstripSort}
           onSortChange={handleSortChange}
           revealPhotoRequest={revealPhotoRequest}
@@ -1067,8 +1358,23 @@ export default function App() {
         />
       )}
 
-      <QuickView photo={quickViewPhoto} open={quickViewOpen} />
+      <QuickView
+        photo={quickViewPhoto}
+        open={quickViewOpen || quickViewPinned}
+        onClose={
+          quickViewPinned ? () => setQuickViewPinned(false) : undefined
+        }
+      />
       <PlaceDragGhost />
+
+      {pinContextMenu && pinContextMenuItems.length > 0 && (
+        <ContextMenu
+          x={pinContextMenu.x}
+          y={pinContextMenu.y}
+          items={pinContextMenuItems}
+          onClose={() => setPinContextMenu(null)}
+        />
+      )}
 
       {photosApi.saveProgress && (
         <SaveModal
@@ -1087,7 +1393,7 @@ export default function App() {
               놓으면 사진을 가져옵니다
             </p>
             <p className="mt-1 text-xs text-[var(--pom-muted)]">
-              사진 파일 또는 폴더를 그대로 놓으세요
+              사진 파일, 폴더 또는 GPX 트랙을 그대로 놓으세요
             </p>
           </div>
         </div>

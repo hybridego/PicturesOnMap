@@ -225,7 +225,7 @@ Import · ExifReader/Writer(`-P`, direction) · GpxMatcher · TimeAbsorb · Thum
 | 위치 지우기 UX 세부 | **해결됨** | `⌫`/`Delete` · 우클릭 메뉴 · 필름스트립 ✕ 버튼으로 확정 |
 | 위성 타일 ToS | **열림** | 개인·소규모 OK 전제, 대량 상업은 별도 (README 고지 유지) |
 | Mac 실기기 지도·핀 최종 사인오프 | **열림** | 코드 반영됨, Lio `npm run tauri dev` 최종 확인 권장 |
-| 번들 JS 1.5MB (코드 스플리팅 미적용) | **열림** | MapLibre/Leaflet 동적 임포트 등 후속 번들 최적화 검토 |
+| 번들 JS 1.5MB (코드 스플리팅 미적용) | **해결됨** | MapLibre/Leaflet 동적 `import()` 청크 분리 적용 (`MapCanvas`) |
 
 ---
 

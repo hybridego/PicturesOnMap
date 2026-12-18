@@ -1,11 +1,12 @@
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 const THUMB_MAX: u32 = 320;
 const PREVIEW_MAX: u32 = 2048;
 
-pub fn cache_key(path: &Path) -> String {
+fn hash_file_state(prefix: &[u8], path: &Path) -> String {
     let meta = fs::metadata(path).ok();
     let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = meta
@@ -14,27 +15,71 @@ pub fn cache_key(path: &Path) -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let mut hasher = Sha256::new();
-    hasher.update(b"v2");
+    hasher.update(prefix);
     hasher.update(path.to_string_lossy().as_bytes());
     hasher.update(len.to_le_bytes());
     hasher.update(modified.to_le_bytes());
     hex::encode(hasher.finalize())
 }
 
+pub fn cache_key(path: &Path) -> String {
+    hash_file_state(b"v2", path)
+}
+
 pub fn preview_cache_key(path: &Path) -> String {
-    let meta = fs::metadata(path).ok();
-    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-    let modified = meta
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let mut hasher = Sha256::new();
-    hasher.update(b"preview-v1");
-    hasher.update(path.to_string_lossy().as_bytes());
-    hasher.update(len.to_le_bytes());
-    hasher.update(modified.to_le_bytes());
-    hex::encode(hasher.finalize())
+    hash_file_state(b"preview-v1", path)
+}
+
+/// Remove stale `.tmp.` leftovers (> 1h), expired `.jpg` entries (> `max_age`),
+/// and oldest `.jpg` files beyond `max_files`.
+pub fn prune_cache_dir(cache_dir: &Path, max_files: usize, max_age: Duration) {
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    let tmp_ttl = Duration::from_secs(3600);
+    let mut kept: Vec<(SystemTime, PathBuf)> = Vec::new();
+
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        let age = now.duration_since(modified).unwrap_or(Duration::ZERO);
+
+        if name_str.contains(".tmp.") {
+            if age >= tmp_ttl {
+                let _ = fs::remove_file(&path);
+            }
+            continue;
+        }
+
+        if path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jpg"))
+        {
+            if age > max_age {
+                let _ = fs::remove_file(&path);
+            } else {
+                kept.push((modified, path));
+            }
+        }
+    }
+
+    if kept.len() > max_files {
+        kept.sort_by(|a, b| a.0.cmp(&b.0));
+        let excess = kept.len() - max_files;
+        for (_, path) in kept.into_iter().take(excess) {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -179,6 +224,44 @@ pub fn preview_path(path: &Path, cache_dir: &Path) -> Result<String, String> {
     #[cfg(not(target_os = "macos"))]
     {
         Err("HEIC 미리보기는 macOS 환경에서만 지원됩니다".into())
+    }
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::*;
+
+    #[test]
+    fn test_prune_cache_dir_removes_stale_tmp_and_excess_files() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("pom_prune_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let keep1 = temp_dir.join("a.jpg");
+        let keep2 = temp_dir.join("b.jpg");
+        let keep3 = temp_dir.join("c.jpg");
+        fs::write(&keep1, b"1").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&keep2, b"2").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&keep3, b"3").unwrap();
+
+        // Fresh .tmp. file should survive (age < 1h), only excess .jpg should be pruned
+        let fresh_tmp = temp_dir.join("x.tmp.1");
+        fs::write(&fresh_tmp, b"tmp").unwrap();
+
+        prune_cache_dir(&temp_dir, 2, Duration::from_secs(3600));
+
+        assert!(fresh_tmp.exists(), "fresh .tmp. file should not be pruned");
+        let remaining_jpgs: Vec<String> = fs::read_dir(&temp_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.ends_with(".jpg"))
+            .collect();
+        assert_eq!(remaining_jpgs.len(), 2);
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
 

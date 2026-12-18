@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { MapView } from "./MapView";
-import { MapViewFallback } from "./MapViewFallback";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { isSoftwareWebgl, webglActuallyWorks } from "../lib/webgl";
 import { isTauri } from "../lib/tauriApi";
 import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
+
+const loadMapView = () =>
+  import("./MapView").then((m) => ({ default: m.MapView }));
+const loadMapViewFallback = () =>
+  import("./MapViewFallback").then((m) => ({ default: m.MapViewFallback }));
+
+const LazyMapView = lazy(loadMapView);
+const LazyMapViewFallback = lazy(loadMapViewFallback);
 
 type Props = {
   photos: Photo[];
@@ -18,6 +24,7 @@ type Props = {
   placing: boolean;
   showBreadcrumb: boolean;
   gpxLine?: GpsPoint[] | null;
+  gpxSegments?: GpsPoint[][] | null;
   onMapClick: (gps: GpsPoint) => void;
   onClusterClick: (ids: string[]) => void;
   onClusterMove: (ids: string[], to: GpsPoint, from: GpsPoint) => void;
@@ -25,6 +32,7 @@ type Props = {
   onPinMove: (id: string, gps: GpsPoint) => void;
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
   onDirectionChange: (id: string, degrees: number) => void;
+  onPinContextMenu?: (ids: string[], clientX: number, clientY: number) => void;
 };
 
 function isAppleWebKitTauri(): boolean {
@@ -40,73 +48,80 @@ function isForcedLeaflet(): boolean {
   return new URLSearchParams(location.search).get("map") === "leaflet";
 }
 
+function resolveInitialMapMode(): "maplibre" | "fallback" {
+  // macOS Tauri WKWebView / software GL / ?map=leaflet: prefer Leaflet (DOM tiles).
+  // Headless SwiftShader often passes readPixels then paints solid gray.
+  if (
+    isForcedLeaflet() ||
+    isAppleWebKitTauri() ||
+    isSoftwareWebgl() ||
+    !webglActuallyWorks()
+  ) {
+    return "fallback";
+  }
+  return "maplibre";
+}
+
+// Preload the selected map engine chunk immediately at module evaluation time
+// so initial mount has minimal latency.
+const initialMode = resolveInitialMapMode();
+if (typeof window !== "undefined") {
+  void (initialMode === "fallback" ? loadMapViewFallback() : loadMapView());
+}
+
+const mapLoadingFallback = (
+  <div className="absolute inset-0 grid place-items-center bg-[var(--pom-tray)] text-sm text-[var(--pom-muted)]">
+    지도 준비 중…
+  </div>
+);
+
 export function MapCanvas(props: Props) {
   const { onFallbackModeChange, ...mapProps } = props;
-  const [mode, setMode] = useState<"maplibre" | "fallback" | "checking">(
-    "checking",
-  );
+  const [mode, setMode] = useState<"maplibre" | "fallback">(resolveInitialMapMode);
   const onFallbackModeChangeRef = useRef(onFallbackModeChange);
   onFallbackModeChangeRef.current = onFallbackModeChange;
 
   useEffect(() => {
-    // macOS Tauri WKWebView / software GL / ?map=leaflet: prefer Leaflet (DOM tiles).
-    // Headless SwiftShader often passes readPixels then paints solid gray.
-    if (
-      isForcedLeaflet() ||
-      isAppleWebKitTauri() ||
-      isSoftwareWebgl() ||
-      !webglActuallyWorks()
-    ) {
-      setMode("fallback");
-      return;
-    }
-    setMode("maplibre");
-  }, []);
-
-  useEffect(() => {
-    if (mode === "checking") return;
     onFallbackModeChangeRef.current?.(
       mode === "fallback" && !isAppleWebKitTauri() && !isForcedLeaflet(),
     );
   }, [mode]);
 
-  if (mode === "checking") {
-    return (
-      <div className="absolute inset-0 grid place-items-center bg-[var(--pom-tray)] text-sm text-[var(--pom-muted)]">
-        지도 준비 중…
-      </div>
-    );
-  }
-
   if (mode === "fallback") {
     return (
-      <MapViewFallback
-        photos={mapProps.photos}
-        selectedIds={mapProps.selectedIds}
-        baseMap={mapProps.baseMap}
-        flyToRequest={mapProps.flyToRequest}
-        fitRequest={mapProps.fitRequest ?? null}
-        zoomRequest={mapProps.zoomRequest ?? null}
-        onZoomBoundsChange={mapProps.onZoomBoundsChange}
-        fitPadding={mapProps.fitPadding}
-        placing={mapProps.placing}
-        showBreadcrumb={mapProps.showBreadcrumb}
-        gpxLine={mapProps.gpxLine ?? null}
-        onMapClick={mapProps.onMapClick}
-        onClusterClick={mapProps.onClusterClick}
-        onClusterMove={mapProps.onClusterMove}
-        onPinClick={mapProps.onPinClick}
-        onPinMove={mapProps.onPinMove}
-        onDropPhotos={mapProps.onDropPhotos}
-        onDirectionChange={mapProps.onDirectionChange}
-      />
+      <Suspense fallback={mapLoadingFallback}>
+        <LazyMapViewFallback
+          photos={mapProps.photos}
+          selectedIds={mapProps.selectedIds}
+          baseMap={mapProps.baseMap}
+          flyToRequest={mapProps.flyToRequest}
+          fitRequest={mapProps.fitRequest ?? null}
+          zoomRequest={mapProps.zoomRequest ?? null}
+          onZoomBoundsChange={mapProps.onZoomBoundsChange}
+          fitPadding={mapProps.fitPadding}
+          placing={mapProps.placing}
+          showBreadcrumb={mapProps.showBreadcrumb}
+          gpxLine={mapProps.gpxLine ?? null}
+          gpxSegments={mapProps.gpxSegments ?? null}
+          onMapClick={mapProps.onMapClick}
+          onClusterClick={mapProps.onClusterClick}
+          onClusterMove={mapProps.onClusterMove}
+          onPinClick={mapProps.onPinClick}
+          onPinMove={mapProps.onPinMove}
+          onDropPhotos={mapProps.onDropPhotos}
+          onDirectionChange={mapProps.onDirectionChange}
+          onPinContextMenu={mapProps.onPinContextMenu}
+        />
+      </Suspense>
     );
   }
 
   return (
-    <MapView
-      {...mapProps}
-      onFatalMapError={() => setMode("fallback")}
-    />
+    <Suspense fallback={mapLoadingFallback}>
+      <LazyMapView
+        {...mapProps}
+        onFatalMapError={() => setMode("fallback")}
+      />
+    </Suspense>
   );
 }

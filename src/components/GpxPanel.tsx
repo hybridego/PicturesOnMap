@@ -14,6 +14,7 @@ type Props = {
   matching: boolean;
   onMatch: (photosToMatch: Photo[], options: MatchOptions) => void;
   onApply: () => void;
+  onFitTrack?: () => void;
   onClose: () => void;
 };
 
@@ -108,6 +109,7 @@ export function GpxPanel({
   matching,
   onMatch,
   onApply,
+  onFitTrack,
   onClose,
 }: Props) {
   const timezones = useMemo(() => buildTimezones(), []);
@@ -227,9 +229,21 @@ export function GpxPanel({
       <div className="pom-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
         {/* Track summary well */}
         <div className="mb-3">
-          <p className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#9c9ca4]">
-            Tracklog
-          </p>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#9c9ca4]">
+              Tracklog
+            </p>
+            {onFitTrack && (
+              <button
+                type="button"
+                onClick={onFitTrack}
+                className="rounded-[3px] border border-[#3a3a3f] bg-[#343438] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[#e4e4e7] transition hover:bg-[#3f3f45] hover:text-[#f4f4f6]"
+                title="GPX 트랙 전체 범위로 지도 맞추기"
+              >
+                트랙 보기
+              </button>
+            )}
+          </div>
           <div className="rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2.5 py-2 text-xs text-[#e4e4e7]">
             <div className="flex items-center justify-between gap-2">
               <span className="truncate font-medium text-[#f4f4f6]">

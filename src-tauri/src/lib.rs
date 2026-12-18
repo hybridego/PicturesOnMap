@@ -4,11 +4,17 @@ mod import;
 mod thumbs;
 
 use exif_tool::GpsPoint;
-use gpx_match::{GpxTrack, MatchOptions, MatchRequest, MatchSuggestion};
+use gpx_match::{GpxTrack, IndexedGpxTrack, MatchOptions, MatchRequest, MatchSuggestion};
 use import::PhotoInfo;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, Once};
+use std::time::{Duration, Instant};
 use tauri::Manager;
+
+struct GpxCacheState(Mutex<Option<Arc<IndexedGpxTrack>>>);
+
+static PRUNE_CACHE_ONCE: Once = Once::new();
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,8 +39,16 @@ struct WriteResult {
 
 /// Async so the first-call exiftool probe (spawns processes) never blocks the main thread.
 #[tauri::command]
-async fn check_backend() -> serde_json::Value {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn check_backend(app: tauri::AppHandle) -> serde_json::Value {
+    let cache_root = app.path().app_cache_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        PRUNE_CACHE_ONCE.call_once(|| {
+            if let Some(root) = cache_root {
+                let max_age = Duration::from_secs(45 * 24 * 3600);
+                thumbs::prune_cache_dir(&root.join("thumbs"), 4000, max_age);
+                thumbs::prune_cache_dir(&root.join("previews"), 300, max_age);
+            }
+        });
         serde_json::json!({
             "exiftool": exif_tool::exiftool_available(),
             "exiftoolVersion": exif_tool::exiftool_version(),
@@ -63,7 +77,7 @@ async fn import_photos(
         let last_emit = std::sync::Mutex::new(std::time::Instant::now());
         let emitter = app_handle.clone();
         let on_progress = move |done: usize, total: usize| {
-            let should_emit = if done == total {
+            let should_emit = if done == 0 || done == total {
                 true
             } else if done.is_multiple_of(5) {
                 if let Ok(mut last) = last_emit.lock() {
@@ -109,9 +123,11 @@ async fn import_photos(
 
 #[tauri::command]
 async fn write_gps_batch(
+    app: tauri::AppHandle,
     items: Vec<WriteItem>,
     preserve_mtime: Option<bool>,
 ) -> Result<Vec<WriteResult>, String> {
+    let app_handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if items.is_empty() {
             return Err("저장할 항목이 없습니다".into());
@@ -150,7 +166,22 @@ async fn write_gps_batch(
         }
 
         if !jobs.is_empty() {
-            let batch_results = exif_tool::write_batch(&jobs, preserve);
+            let total_jobs = jobs.len();
+            let mut last_emit = Instant::now() - Duration::from_millis(100);
+            let batch_results =
+                exif_tool::write_batch_with_progress(&jobs, preserve, |done, total| {
+                    if done == total || last_emit.elapsed() >= Duration::from_millis(40) {
+                        last_emit = Instant::now();
+                        use tauri::Emitter;
+                        let _ = app_handle.emit(
+                            "save-progress",
+                            serde_json::json!({
+                                "done": done,
+                                "total": total_jobs,
+                            }),
+                        );
+                    }
+                });
             for (job_idx, res) in batch_results.into_iter().enumerate() {
                 let item_idx = job_indices[job_idx];
                 results[item_idx] = Some(WriteResult {
@@ -171,25 +202,52 @@ async fn write_gps_batch(
 }
 
 #[tauri::command]
-async fn load_gpx_track(path: String) -> Result<GpxTrack, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+async fn load_gpx_track(
+    state: tauri::State<'_, GpxCacheState>,
+    path: String,
+) -> Result<GpxTrack, String> {
+    let mut track = tauri::async_runtime::spawn_blocking(move || {
         gpx_match::load_gpx(PathBuf::from(path).as_path())
     })
     .await
-    .map_err(|e| format!("GPX 로드 태스크 실패: {e}"))?
+    .map_err(|e| format!("GPX 로드 태스크 실패: {e}"))??;
+
+    let track_id = uuid::Uuid::new_v4().to_string();
+    let indexed = Arc::new(gpx_match::index_track(track_id.clone(), &track));
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = Some(indexed);
+    }
+    track.track_id = Some(track_id);
+    Ok(track)
 }
 
 #[tauri::command]
 async fn match_gpx(
-    track: GpxTrack,
+    state: tauri::State<'_, GpxCacheState>,
+    track_id: Option<String>,
+    track: Option<GpxTrack>,
     photos: Vec<MatchRequest>,
     options: MatchOptions,
-) -> Vec<MatchSuggestion> {
+) -> Result<Vec<MatchSuggestion>, String> {
+    let cached = track_id.and_then(|id| {
+        state
+            .0
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().filter(|c| c.track_id == id).cloned())
+    });
+
     tauri::async_runtime::spawn_blocking(move || {
-        gpx_match::match_photos(&track, &photos, &options)
+        if let Some(indexed) = cached {
+            gpx_match::match_photos_indexed(&indexed.timed, &photos, &options)
+        } else if let Some(track) = track {
+            gpx_match::match_photos(&track, &photos, &options)
+        } else {
+            Vec::new()
+        }
     })
     .await
-    .unwrap_or_default()
+    .map_err(|e| format!("GPX 매칭 태스크 실패: {e}"))
 }
 
 #[tauri::command]
@@ -296,6 +354,7 @@ async fn prepare_samples(app: tauri::AppHandle) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(GpxCacheState(Mutex::new(None)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())

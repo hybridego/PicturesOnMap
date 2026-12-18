@@ -84,6 +84,7 @@ type Props = {
   placing: boolean;
   showBreadcrumb: boolean;
   gpxLine?: GpsPoint[] | null;
+  gpxSegments?: GpsPoint[][] | null;
   onMapClick: (gps: GpsPoint) => void;
   onClusterClick: (ids: string[]) => void;
   onClusterMove: (ids: string[], to: GpsPoint, from: GpsPoint) => void;
@@ -91,6 +92,7 @@ type Props = {
   onPinMove: (id: string, gps: GpsPoint) => void;
   onDropPhotos: (ids: string[], gps: GpsPoint) => void;
   onDirectionChange: (id: string, degrees: number) => void;
+  onPinContextMenu?: (ids: string[], clientX: number, clientY: number) => void;
 };
 
 type PomMarker = L.Marker & {
@@ -304,6 +306,7 @@ export function MapViewFallback({
   placing,
   showBreadcrumb,
   gpxLine,
+  gpxSegments,
   onMapClick,
   onClusterClick,
   onClusterMove,
@@ -311,6 +314,7 @@ export function MapViewFallback({
   onPinMove,
   onDropPhotos,
   onDirectionChange,
+  onPinContextMenu,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -329,6 +333,7 @@ export function MapViewFallback({
   const onPinMoveRef = useRef(onPinMove);
   const onDropPhotosRef = useRef(onDropPhotos);
   const onDirectionChangeRef = useRef(onDirectionChange);
+  const onPinContextMenuRef = useRef(onPinContextMenu);
   const onZoomBoundsChangeRef = useRef(onZoomBoundsChange);
   const fitPaddingRef = useRef(fitPadding);
   const placingRef = useRef(placing);
@@ -363,6 +368,7 @@ export function MapViewFallback({
     onPinMoveRef.current = onPinMove;
     onDropPhotosRef.current = onDropPhotos;
     onDirectionChangeRef.current = onDirectionChange;
+    onPinContextMenuRef.current = onPinContextMenu;
     placingRef.current = placing;
   });
 
@@ -566,6 +572,23 @@ export function MapViewFallback({
       }
     };
 
+    const onMarkerPaneContextMenu = (ev: MouseEvent) => {
+      const target = ev.target instanceof Element ? ev.target : null;
+      const clusterEl = target?.closest<HTMLElement>(".pom-cluster-icon") ?? null;
+      if (!clusterEl) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const cluster = findClusterByElement(clusters, clusterEl);
+      if (!cluster) return;
+      const memberIds = cluster
+        .getAllChildMarkers()
+        .map((m: L.Marker) => (m as PomMarker).pomId)
+        .filter((id: string | undefined): id is string => !!id);
+      if (memberIds.length > 0) {
+        onPinContextMenuRef.current?.(memberIds, ev.clientX, ev.clientY);
+      }
+    };
+
     const onClusterPointerMove = (ev: PointerEvent) => {
       const sess = clusterDragRef.current;
       if (!sess || ev.pointerId !== sess.pointerId) return;
@@ -675,6 +698,7 @@ export function MapViewFallback({
       passive: true,
     });
     markerPane?.addEventListener("dragstart", onMarkerPaneDragStart);
+    markerPane?.addEventListener("contextmenu", onMarkerPaneContextMenu);
     el.addEventListener("click", onContainerClickCapture, true);
     window.addEventListener("pointermove", onClusterPointerMove, true);
     window.addEventListener("pointerup", onClusterPointerUp, true);
@@ -816,6 +840,7 @@ export function MapViewFallback({
       markerPane?.removeEventListener("mousedown", onMarkerPaneMouseDown);
       markerPane?.removeEventListener("touchstart", onMarkerPaneTouchStart);
       markerPane?.removeEventListener("dragstart", onMarkerPaneDragStart);
+      markerPane?.removeEventListener("contextmenu", onMarkerPaneContextMenu);
       el.removeEventListener("click", onContainerClickCapture, true);
       window.removeEventListener("pointermove", onClusterPointerMove, true);
       window.removeEventListener("pointerup", onClusterPointerUp, true);
@@ -934,6 +959,12 @@ export function MapViewFallback({
             if (performance.now() - lastDragEndAtRef.current < 150) return;
             const oe = e.originalEvent as MouseEvent;
             onPinClickRef.current(id, oe.metaKey || oe.ctrlKey);
+          });
+          created.on("contextmenu", (e) => {
+            L.DomEvent.preventDefault(e.originalEvent);
+            L.DomEvent.stopPropagation(e);
+            const oe = e.originalEvent as MouseEvent;
+            onPinContextMenuRef.current?.([id], oe.clientX, oe.clientY);
           });
           created.on("dragstart", (e) => {
             const cur = photosByIdRef.current.get(id);
@@ -1112,19 +1143,25 @@ export function MapViewFallback({
       map.removeLayer(gpxTrackRef.current);
       gpxTrackRef.current = null;
     }
-    if (!gpxLine || gpxLine.length < 2) return;
-    gpxTrackRef.current = L.polyline(
-      gpxLine.map((c) => [c.lat, c.lon] as [number, number]),
-      {
-        color: "#378ef0",
-        weight: 2.5,
-        opacity: 0.85,
-        lineCap: "round",
-        lineJoin: "round",
-        interactive: false,
-      },
-    ).addTo(map);
-  }, [gpxLine]);
+    const validSegs = (gpxSegments ?? []).filter((seg) => seg.length >= 2);
+    const latlngs: L.LatLngExpression[][] =
+      validSegs.length > 0
+        ? validSegs.map((seg) =>
+            seg.map((c) => [c.lat, c.lon] as [number, number]),
+          )
+        : gpxLine && gpxLine.length >= 2
+          ? [gpxLine.map((c) => [c.lat, c.lon] as [number, number])]
+          : [];
+    if (latlngs.length === 0) return;
+    gpxTrackRef.current = L.polyline(latlngs, {
+      color: "#378ef0",
+      weight: 2.5,
+      opacity: 0.85,
+      lineCap: "round",
+      lineJoin: "round",
+      interactive: false,
+    }).addTo(map);
+  }, [gpxLine, gpxSegments]);
 
   useEffect(() => {
     const map = mapRef.current;

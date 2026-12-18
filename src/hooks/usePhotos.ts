@@ -1,8 +1,16 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { FilmstripSort, GpsPoint, Photo, SaveProgress, WriteResult } from "../lib/types";
+import type {
+  FilmstripFilter,
+  FilmstripSort,
+  GpsPoint,
+  Photo,
+  SaveProgress,
+  WriteResult,
+} from "../lib/types";
 import { importPhotos, isTauri, writeGpsBatch } from "../lib/tauriApi";
 import { parseWallClock } from "../lib/time";
+import { formatGpsText } from "../lib/coords";
 
 function demoThumb(seed: number): string {
   const colors = ["#2f9e9a", "#5b8def", "#c45c5c"];
@@ -89,7 +97,8 @@ type HistoryEntry = {
 export function usePhotos(sort: FilmstripSort = "taken") {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [unplacedOnly, setUnplacedOnly] = useState(false);
+  const [filterMode, setFilterMode] = useState<FilmstripFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{
     done: number;
@@ -113,19 +122,26 @@ export function usePhotos(sort: FilmstripSort = "taken") {
   const redoStackRef = useRef(redoStack);
   redoStackRef.current = redoStack;
 
+  const unplacedOnly = filterMode === "unplaced";
+  const setUnplacedOnly = useCallback((v: boolean) => {
+    setFilterMode(v ? "unplaced" : "all");
+  }, []);
+
   const visiblePhotos = useMemo(() => {
-    const filtered = unplacedOnly ? photos.filter((p) => !p.gps) : photos.slice();
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = photos.filter((p) => {
+      if (filterMode === "unplaced" && p.gps) return false;
+      if (filterMode === "unsaved" && !p.dirty) return false;
+      if (q && !p.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
     if (sort === "name") {
       filtered.sort((a, b) => KO_COLLATOR.compare(a.name, b.name));
       return filtered;
     }
-    const times = new Map<string, number | null>();
-    for (const p of filtered) {
-      times.set(p.id, parseWallClock(p.takenAt));
-    }
     filtered.sort((a, b) => {
-      const timeA = times.get(a.id) ?? null;
-      const timeB = times.get(b.id) ?? null;
+      const timeA = a.takenAtSec !== undefined ? a.takenAtSec : parseWallClock(a.takenAt);
+      const timeB = b.takenAtSec !== undefined ? b.takenAtSec : parseWallClock(b.takenAt);
       if (timeA !== null && timeB !== null) {
         if (timeA !== timeB) return timeA - timeB;
         return KO_COLLATOR.compare(a.name, b.name);
@@ -135,7 +151,7 @@ export function usePhotos(sort: FilmstripSort = "taken") {
       return KO_COLLATOR.compare(a.name, b.name);
     });
     return filtered;
-  }, [photos, unplacedOnly, sort]);
+  }, [photos, filterMode, searchQuery, sort]);
 
   const visiblePhotosRef = useRef(visiblePhotos);
   visiblePhotosRef.current = visiblePhotos;
@@ -312,6 +328,7 @@ export function usePhotos(sort: FilmstripSort = "taken") {
       diskDirection: null,
       dirty: false,
       takenAt: null,
+      takenAtSec: null,
       takenOffset: null,
       thumbUrl: demoThumb(n),
       thumbError: null,
@@ -517,39 +534,135 @@ export function usePhotos(sort: FilmstripSort = "taken") {
       }
       if (!tagged?.gps) return null;
       setGpsClipboard({ ...tagged.gps });
+      try {
+        void navigator.clipboard?.writeText(formatGpsText(tagged.gps)).catch(() => {});
+      } catch {
+        /* clipboard write unavailable */
+      }
       return tagged.gps;
     },
     [],
   );
 
-  const pasteGpsToSelection = useCallback((): number => {
-    const currentClip = gpsClipboardRef.current;
-    const curSelected = selectedIdsRef.current;
-    if (!currentClip || curSelected.size === 0) return 0;
-    const clip = { ...currentClip };
+  const pasteGpsToSelection = useCallback(
+    (overrideGps?: GpsPoint): number => {
+      const currentClip = overrideGps ?? gpsClipboardRef.current;
+      const curSelected = selectedIdsRef.current;
+      if (!currentClip || curSelected.size === 0) return 0;
+      const clip = { ...currentClip };
+      const cur = photosRef.current;
+      const targets = cur.filter((p) => curSelected.has(p.id));
+      if (!targets.length) return 0;
+      const before: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: p.gps ? { ...p.gps } : null,
+        direction: p.direction,
+      }));
+      const after: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: { ...clip },
+        direction: p.direction,
+      }));
+      setPhotos((prev) =>
+        prev.map((p) => {
+          if (!curSelected.has(p.id)) return p;
+          const next = { ...p, gps: { ...clip } };
+          return { ...next, dirty: computeDirty(next) };
+        }),
+      );
+      recordMutation(before, after);
+      return targets.length;
+    },
+    [recordMutation],
+  );
+
+  const clearDirectionForIds = useCallback(
+    (ids: string[]): number => {
+      const idSet = new Set(ids);
+      const cur = photosRef.current;
+      const targets = cur.filter(
+        (p) => idSet.has(p.id) && p.gps != null && p.direction != null,
+      );
+      if (!targets.length) return 0;
+      const before: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: p.gps ? { ...p.gps } : null,
+        direction: p.direction,
+      }));
+      const after: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: p.gps ? { ...p.gps } : null,
+        direction: null,
+      }));
+      setPhotos((prev) =>
+        prev.map((p) => {
+          if (!idSet.has(p.id) || !p.gps || p.direction == null) return p;
+          const next = { ...p, direction: null };
+          return { ...next, dirty: computeDirty(next) };
+        }),
+      );
+      recordMutation(before, after);
+      return targets.length;
+    },
+    [recordMutation],
+  );
+
+  const revertPhotosToDisk = useCallback(
+    (ids: string[]): number => {
+      const idSet = new Set(ids);
+      const cur = photosRef.current;
+      const targets = cur.filter((p) => idSet.has(p.id) && p.dirty);
+      if (!targets.length) return 0;
+      const before: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: p.gps ? { ...p.gps } : null,
+        direction: p.direction,
+      }));
+      const after: PhotoSnapshot[] = targets.map((p) => ({
+        id: p.id,
+        gps: p.diskGps ? { ...p.diskGps } : null,
+        direction: p.diskDirection,
+      }));
+      setPhotos((prev) =>
+        prev.map((p) => {
+          if (!idSet.has(p.id) || !p.dirty) return p;
+          return {
+            ...p,
+            gps: p.diskGps ? { ...p.diskGps } : null,
+            direction: p.diskDirection,
+            dirty: false,
+          };
+        }),
+      );
+      recordMutation(before, after);
+      return targets.length;
+    },
+    [recordMutation],
+  );
+
+  const removePhotosFromSession = useCallback((ids: string[]): number => {
+    const idSet = new Set(ids);
     const cur = photosRef.current;
-    const targets = cur.filter((p) => curSelected.has(p.id));
-    if (!targets.length) return 0;
-    const before: PhotoSnapshot[] = targets.map((p) => ({
-      id: p.id,
-      gps: p.gps ? { ...p.gps } : null,
-      direction: p.direction,
-    }));
-    const after: PhotoSnapshot[] = targets.map((p) => ({
-      id: p.id,
-      gps: { ...clip },
-      direction: p.direction,
-    }));
-    setPhotos((prev) =>
-      prev.map((p) => {
-        if (!curSelected.has(p.id)) return p;
-        const next = { ...p, gps: { ...clip } };
-        return { ...next, dirty: computeDirty(next) };
-      }),
-    );
-    recordMutation(before, after);
-    return targets.length;
-  }, [recordMutation]);
+    const removedCount = cur.filter((p) => idSet.has(p.id)).length;
+    if (removedCount === 0) return 0;
+    setPhotos((prev) => prev.filter((p) => !idSet.has(p.id)));
+    setSelectedIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const id of idSet) {
+        if (next.delete(id)) changed = true;
+      }
+      return changed ? next : prev;
+    });
+    return removedCount;
+  }, []);
+
+  const clearAllPhotos = useCallback(() => {
+    setPhotos([]);
+    setSelectedIds(new Set());
+    setUndoStack([]);
+    setRedoStack([]);
+  }, []);
 
   const saveDirtyGps = useCallback(
     async (preserveMtime = true) => {
@@ -563,42 +676,74 @@ export function usePhotos(sort: FilmstripSort = "taken") {
         running: true,
       });
 
-      const chunkSize = 25;
+      const chunkSize = 200;
       const allResults: WriteResult[] = [];
-      for (let i = 0; i < targets.length; i += chunkSize) {
-        const chunk = targets.slice(i, i + chunkSize);
+      let chunkBaseDone = 0;
+      let finished = false;
+      let unlistenSave: (() => void) | undefined;
+
+      if (isTauri()) {
         try {
-          const results = await writeGpsBatch(
-            chunk.map((p) =>
-              p.gps
-                ? {
-                    path: p.path,
-                    clear: false,
-                    lat: p.gps.lat,
-                    lon: p.gps.lon,
-                    direction: p.direction,
-                  }
-                : { path: p.path, clear: true },
-            ),
-            preserveMtime,
+          unlistenSave = await listen<{ done: number; total: number }>(
+            "save-progress",
+            (event) => {
+              if (finished) return;
+              const liveDone = Math.min(
+                targets.length,
+                chunkBaseDone + (event.payload?.done ?? 0),
+              );
+              setSaveProgress((prev) =>
+                prev && prev.running
+                  ? { ...prev, done: Math.max(prev.done, liveDone) }
+                  : prev,
+              );
+            },
           );
-          allResults.push(...results);
-        } catch (err) {
-          const errMsg = err instanceof Error ? err.message : String(err);
-          for (const p of chunk) {
-            allResults.push({
-              path: p.path,
-              ok: false,
-              error: errMsg,
-            });
-          }
+        } catch {
+          /* progress streaming is best-effort */
         }
-        setSaveProgress({
-          total: targets.length,
-          done: Math.min(i + chunkSize, targets.length),
-          results: [...allResults],
-          running: true,
-        });
+      }
+
+      try {
+        for (let i = 0; i < targets.length; i += chunkSize) {
+          chunkBaseDone = i;
+          const chunk = targets.slice(i, i + chunkSize);
+          try {
+            const results = await writeGpsBatch(
+              chunk.map((p) =>
+                p.gps
+                  ? {
+                      path: p.path,
+                      clear: false,
+                      lat: p.gps.lat,
+                      lon: p.gps.lon,
+                      direction: p.direction,
+                    }
+                  : { path: p.path, clear: true },
+              ),
+              preserveMtime,
+            );
+            allResults.push(...results);
+          } catch (err) {
+            const errMsg = err instanceof Error ? err.message : String(err);
+            for (const p of chunk) {
+              allResults.push({
+                path: p.path,
+                ok: false,
+                error: errMsg,
+              });
+            }
+          }
+          setSaveProgress({
+            total: targets.length,
+            done: Math.min(i + chunkSize, targets.length),
+            results: [...allResults],
+            running: true,
+          });
+        }
+      } finally {
+        finished = true;
+        unlistenSave?.();
       }
 
       const okPaths = new Set(allResults.filter((r) => r.ok).map((r) => r.path));
@@ -634,6 +779,10 @@ export function usePhotos(sort: FilmstripSort = "taken") {
     placedPhotos,
     selectedIds,
     selectedPhotos,
+    filterMode,
+    setFilterMode,
+    searchQuery,
+    setSearchQuery,
     unplacedOnly,
     setUnplacedOnly,
     importing,
@@ -653,6 +802,10 @@ export function usePhotos(sort: FilmstripSort = "taken") {
     movePhotos,
     applyGpsMap,
     clearLocationForIds,
+    clearDirectionForIds,
+    revertPhotosToDisk,
+    removePhotosFromSession,
+    clearAllPhotos,
     setDirectionForId,
     copyGpsFromSelection,
     pasteGpsToSelection,

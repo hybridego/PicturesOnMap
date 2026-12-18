@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { parseWallClock } from "./time";
 import type {
   GpxTrack,
   MatchOptions,
@@ -23,6 +24,7 @@ function fromDto(dto: PhotoDto): Photo {
     diskDirection,
     dirty: false,
     takenAt: dto.takenAt,
+    takenAtSec: parseWallClock(dto.takenAt),
     takenOffset: dto.takenOffset ?? null,
     thumbUrl: dto.thumbPath
       ? isTauri()
@@ -118,6 +120,13 @@ export async function matchGpx(
   }>,
   options: MatchOptions,
 ): Promise<MatchSuggestion[]> {
+  if (track.trackId) {
+    return invoke("match_gpx", {
+      trackId: track.trackId,
+      photos,
+      options,
+    });
+  }
   return invoke("match_gpx", {
     track,
     photos,

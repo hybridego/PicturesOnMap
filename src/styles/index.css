@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "maplibre-gl/dist/maplibre-gl.css";
 
 @font-face {
   font-family: "Pretendard";
@@ -510,12 +509,25 @@ a:focus-visible {
 }
 
 .pom-film-item {
-  content-visibility: auto;
-  contain-intrinsic-size: 128px 96px;
+  contain: layout style;
 }
 
-.pom-film-item[data-selected="true"] {
+.pom-film-item-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 128px auto 96px;
+}
+
+.pom-film-item-deferred[data-selected="true"] {
   content-visibility: visible;
+}
+
+.pom-filmstrip[data-has-selection="true"] .pom-film-item[data-selected="false"] > .pom-film-cell {
+  opacity: 0.7;
+}
+
+.pom-filmstrip[data-has-selection="true"] .pom-film-item[data-selected="false"] > .pom-film-cell:hover,
+.pom-filmstrip[data-has-selection="true"] .pom-film-item[data-selected="false"] > .pom-film-cell:focus-within {
+  opacity: 1;
 }
 
 .pom-film-thumb {

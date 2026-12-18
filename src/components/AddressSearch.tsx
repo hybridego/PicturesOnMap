@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { parseCoordinateInput } from "../lib/coords";
 
 export type GeocodeHit = {
   displayName: string;
@@ -50,9 +51,31 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
     };
   }, []);
 
+  const parsedCoordHit = useMemo<GeocodeHit | null>(() => {
+    const gps = parseCoordinateInput(query);
+    if (!gps) return null;
+    return {
+      displayName: `좌표로 이동: ${gps.lat.toFixed(5)}, ${gps.lon.toFixed(5)}`,
+      lat: gps.lat,
+      lon: gps.lon,
+    };
+  }, [query]);
+
   useEffect(() => {
     if (skipQueryRef.current !== null && skipQueryRef.current === query) {
       skipQueryRef.current = null;
+      return;
+    }
+
+    if (parsedCoordHit) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setLoading(false);
+      setError(null);
+      setHasSearched(false);
+      setHits([parsedCoordHit]);
+      setActiveIndex(0);
+      setOpen(true);
       return;
     }
 
@@ -118,7 +141,7 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
     }, 450);
 
     return () => window.clearTimeout(timer);
-  }, [query]);
+  }, [query, parsedCoordHit]);
 
   const selectHit = useCallback(
     (hit: GeocodeHit) => {
@@ -284,9 +307,11 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
               </li>
             );
           })}
-          <li className="mt-1 border-t border-[#3a3a3f] px-3 pb-1 pt-1.5 text-[10px] text-[#6e6e76]">
-            © OpenStreetMap Nominatim
-          </li>
+          {!parsedCoordHit && (
+            <li className="mt-1 border-t border-[#3a3a3f] px-3 pb-1 pt-1.5 text-[10px] text-[#6e6e76]">
+              © OpenStreetMap Nominatim
+            </li>
+          )}
         </ul>
       )}
     </div>

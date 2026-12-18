@@ -71,14 +71,16 @@ where
         return Err("가져올 JPEG/PNG/HEIC 파일이 없습니다".into());
     }
 
-    let mut meta_map: HashMap<String, exif_tool::ExifMeta> = HashMap::with_capacity(paths.len());
+    let total = paths.len();
+    on_progress(0, total);
+
+    let mut meta_map: HashMap<String, exif_tool::ExifMeta> = HashMap::with_capacity(total);
     for chunk in paths.chunks(200) {
         if let Ok(batch) = exif_tool::read_meta_batch(chunk) {
             meta_map.extend(batch);
         }
     }
 
-    let total = paths.len();
     let done_count = AtomicUsize::new(0);
 
     let photos: Vec<PhotoInfo> = paths

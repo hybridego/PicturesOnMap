@@ -18,6 +18,8 @@ export type Photo = {
   /** Session change not yet written to disk (place, move, direction, or clear) */
   dirty: boolean;
   takenAt: string | null;
+  /** Pre-parsed wall-clock unix seconds for fast sorting / matching */
+  takenAtSec?: number | null;
   takenOffset: string | null;
   thumbUrl: string | null;
   thumbError: string | null;
@@ -53,8 +55,10 @@ export type SaveProgress = {
 };
 
 export type GpxTrack = {
+  trackId?: string | null;
   name: string | null;
   points: Array<{ lat: number; lon: number; timeUnix: number | null }>;
+  segments?: GpsPoint[][];
   pointCount: number;
   timedCount: number;
   startUnix: number | null;
@@ -89,6 +93,7 @@ export type AbsorbProposal = {
 };
 
 export type FilmstripSort = "taken" | "name";
+export type FilmstripFilter = "all" | "unplaced" | "unsaved";
 
 export type FitRequest = {
   points: GpsPoint[];

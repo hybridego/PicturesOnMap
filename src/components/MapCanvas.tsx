@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { isSoftwareWebgl, webglActuallyWorks } from "../lib/webgl";
 import { isTauri } from "../lib/tauriApi";
-import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
+import type { BaseMapMode, FlyToRequest, GpsPoint, Photo } from "../lib/types";
 
 const loadMapView = () =>
   import("./MapView").then((m) => ({ default: m.MapView }));
@@ -15,7 +15,7 @@ type Props = {
   photos: Photo[];
   selectedIds: Set<string>;
   baseMap: BaseMapMode;
-  flyToRequest: { gps: GpsPoint; nonce: number } | null;
+  flyToRequest: FlyToRequest | null;
   fitRequest?: { points: GpsPoint[]; nonce: number } | null;
   zoomRequest?: { delta: 1 | -1; nonce: number } | null;
   onZoomBoundsChange?: (bounds: { canZoomIn: boolean; canZoomOut: boolean }) => void;

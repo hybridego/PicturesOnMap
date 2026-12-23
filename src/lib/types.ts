@@ -100,6 +100,14 @@ export type FitRequest = {
   nonce: number;
 };
 
+export type FlyToMode = "photo" | "search";
+
+export type FlyToRequest = {
+  gps: GpsPoint;
+  nonce: number;
+  mode?: FlyToMode;
+};
+
 export type AppSettings = {
   /** ExifTool -P — preserve file mtime on write (default true) */
   preserveMtime: boolean;

@@ -25,6 +25,7 @@ const SECTIONS: ShortcutSection[] = [
       { keys: ["⌘ / Ctrl", "A"], desc: "보이는 사진 전체 선택" },
       { keys: ["⌘ / Ctrl", "D"], desc: "전체 선택 해제" },
       { keys: ["F"], desc: "배치된 사진 모두 보기" },
+      { keys: ["F8"], desc: "오른쪽 메타데이터 패널 열기 / 닫기" },
       { keys: ["+", "−"], desc: "지도 확대 / 축소" },
       { keys: ["Space"], desc: "퀵뷰 크게 보기 (누르고 있으면 열림)" },
       { keys: ["Esc"], desc: "선택 해제 / 팝업 닫기" },
@@ -70,9 +71,9 @@ export function ShortcutHelpModal({ open, onClose }: Props) {
   return (
     <Modal labelledBy="shortcut-help-title" onDismiss={onClose}>
       <div
-        className="pom-pop-in flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-surface-elev)] text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)]"
+        className="pom-pop-in flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-[4px] border border-[#141414] bg-[var(--pom-surface)] text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)] ring-1 ring-inset ring-white/8"
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-2.5">
+        <div className="pom-lr-bar flex shrink-0 items-center justify-between border-b border-[var(--pom-seam)] px-4 py-2.5">
           <div className="flex items-center gap-2">
             <span className="grid h-5 w-5 place-items-center rounded-[3px] bg-[var(--pom-accent-soft)] text-[11px] font-bold text-[var(--pom-link)]">
               ?
@@ -113,7 +114,7 @@ export function ShortcutHelpModal({ open, onClose }: Props) {
                         {item.keys.map((k, kIdx) => (
                           <kbd
                             key={kIdx}
-                            className="rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-bg)] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--pom-ink-strong)] shadow-[inset_0_-1px_0_rgba(0,0,0,0.45)]"
+                            className="pom-lr-well rounded-[2px] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--pom-ink-strong)]"
                           >
                             {k}
                           </kbd>
@@ -127,11 +128,11 @@ export function ShortcutHelpModal({ open, onClose }: Props) {
           </div>
         </div>
 
-        <div className="shrink-0 border-t border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-2.5 text-right">
+        <div className="pom-lr-toolbar shrink-0 border-t border-[var(--pom-seam)] px-4 py-2.5 text-right">
           <button
             type="button"
             onClick={onClose}
-            className="pom-primary h-[30px] px-4 text-xs"
+            className="pom-primary h-[27px] border border-[#0f488f] px-4 text-xs"
           >
             닫기
           </button>

@@ -81,7 +81,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   return (
     <div
       ref={menuRef}
-      className="pom-pop-in fixed z-50 min-w-[200px] overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-surface-glass-strong)] py-1 text-xs text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)] backdrop-blur-sm"
+      className="pom-pop-in fixed z-50 min-w-[200px] overflow-hidden rounded-[4px] border border-[#141414] bg-[var(--pom-surface-glass-strong)] py-1 text-xs text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)] ring-1 ring-inset ring-white/10"
       style={{ left: coords.left, top: coords.top }}
       role="menu"
       aria-label="사진 메뉴"
@@ -118,7 +118,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
               item.onClick();
               onClose();
             }}
-            className={`group flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-[12px] font-medium transition focus-visible:outline-none ${
+            className={`group flex w-full items-center justify-between rounded-[2px] px-2.5 py-1.5 text-left text-[12px] font-medium transition focus-visible:outline-none ${
               item.danger
                 ? "text-[var(--pom-danger-ink)] hover:bg-[var(--pom-danger)] hover:text-white focus-visible:bg-[var(--pom-danger)] focus-visible:text-white"
                 : "text-[var(--pom-ink)] hover:bg-[var(--pom-primary)] hover:text-white focus-visible:bg-[var(--pom-primary)] focus-visible:text-white"

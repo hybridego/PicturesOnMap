@@ -120,17 +120,47 @@ async function waitForPinStable(page: Page, loc: Locator) {
     .toBe(true);
 }
 
-async function waitForFlyToCenter(page: Page, loc: Locator) {
-  const mapCenter = await center(page.getByTestId("pom-map"));
+async function mapZoom(page: Page): Promise<number> {
+  const raw = await page.getByTestId("pom-map").getAttribute("data-pom-zoom");
+  return Number(raw);
+}
+
+async function safeStageCenter(page: Page) {
+  const mapBox = await page.getByTestId("pom-map").boundingBox();
+  const stageBox = await page.getByTestId("pom-stage").boundingBox();
+  if (!mapBox || !stageBox) throw new Error("missing map or stage box");
+  const rightPanel = page.getByTestId("pom-metadata-panel");
+  const rightPanelOpen = (await rightPanel.count()) > 0 && (await rightPanel.isVisible());
+  const padTop = Math.round(Math.max(0, stageBox.y - mapBox.y)) + 78;
+  const padBottom =
+    Math.round(Math.max(0, mapBox.y + mapBox.height - (stageBox.y + stageBox.height))) + 22;
+  const padLeft = 48;
+  const padRight = rightPanelOpen ? 300 : 48;
+  return {
+    x: mapBox.x + (padLeft + (mapBox.width - padRight)) / 2,
+    y: mapBox.y + (padTop + (mapBox.height - padBottom)) / 2,
+    left: mapBox.x + padLeft,
+    right: mapBox.x + mapBox.width - padRight,
+    top: mapBox.y + padTop,
+    bottom: mapBox.y + mapBox.height - padBottom,
+  };
+}
+
+async function waitForPinNear(
+  page: Page,
+  loc: Locator,
+  target: { x: number; y: number },
+  tolerancePx = 12,
+) {
   await expect
     .poll(
       async () => {
         const tip = await pinTipOf(loc);
-        return Math.hypot(tip.x - mapCenter.x, tip.y - mapCenter.y);
+        return Math.hypot(tip.x - target.x, tip.y - target.y);
       },
       { timeout: 6_000, intervals: [120, 120, 150, 150] },
     )
-    .toBeLessThan(5);
+    .toBeLessThan(tolerancePx);
   await waitForPinStable(page, loc);
 }
 
@@ -226,8 +256,8 @@ test("Alt + pin drag sets direction; wedge attached to pin and compact", async (
 test("plain map click never relocates an already-placed selected photo", async ({ page }) => {
   await setup(page);
   await drag(page, await center(thumb(page, 0)), { x: 520, y: 360 });
-  await thumb(page, 0).click(); // ensures selected and pans map to center on pin
-  await waitForFlyToCenter(page, pins(page).first());
+  await thumb(page, 0).click(); // ensures selected and gently pans toward pin
+  await waitForPinStable(page, pins(page).first());
   const before = await pinTip(page);
   await page.mouse.click(820, 260);
   await page.waitForTimeout(150);
@@ -291,7 +321,7 @@ test("mixed selection (placed + unplaced) plain map click places only the unplac
   await expect(pinById(page, id0)).toHaveCount(1);
 
   await thumb(page, 0).click();
-  await waitForFlyToCenter(page, pinById(page, id0));
+  await waitForPinStable(page, pinById(page, id0));
   await thumb(page, 1).click({ modifiers: [MOD] });
   const placedBefore = await pinTipOf(pinById(page, id0));
   await page.mouse.click(820, 300);
@@ -427,49 +457,119 @@ test("clearing location with Backspace removes pin and FOV wedge", async ({ page
   await assertAlive(page);
 });
 
-test("filmstrip click on a placed photo pans map to its pin (and Meta/Ctrl+click does not jump)", async ({ page }) => {
+test("filmstrip click gently nudges without zooming when visible, and uses reduced zoom when offscreen (Meta/Ctrl+click does not move)", async ({ page }) => {
   await setup(page);
   const id0 = await photoId(page, 0);
   const id1 = await photoId(page, 1);
-  const mapCenter = await center(page.getByTestId("pom-map"));
+  const safe = await safeStageCenter(page);
 
-  // Place photo 0 off-center; clicking it in filmstrip centers the map on its pin
-  await drag(page, await center(thumb(page, 0)), { x: 420, y: 300 });
+  // Place two photos clearly visible inside the unobstructed safe viewport at default zoom (6)
+  await drag(page, await center(thumb(page, 0)), { x: 240, y: 260 });
+  await drag(page, await center(thumb(page, 1)), { x: 820, y: 280 });
   await expect(pinById(page, id0)).toHaveCount(1);
-
-  await thumb(page, 0).click();
-  await waitForFlyToCenter(page, pinById(page, id0));
-
-  // Pan the map away so the already-selected photo's pin moves well off-center
-  await drag(page, { x: 460, y: 420 }, { x: 240, y: 240 });
-  await page.waitForTimeout(150);
-  const pannedTip = await pinTipOf(pinById(page, id0));
-  expect(Math.hypot(pannedTip.x - mapCenter.x, pannedTip.y - mapCenter.y)).toBeGreaterThan(120);
-
-  // Re-clicking the already-selected placed thumbnail flies right back to it
-  await thumb(page, 0).click();
-  await waitForFlyToCenter(page, pinById(page, id0));
-
-  // Place a second photo far off-center
-  await drag(page, await center(thumb(page, 1)), { x: 920, y: 260 });
   await expect(pinById(page, id1)).toHaveCount(1);
-  const pin1OffCenter = await pinTipOf(pinById(page, id1));
-  expect(Math.hypot(pin1OffCenter.x - mapCenter.x, pin1OffCenter.y - mapCenter.y)).toBeGreaterThan(150);
 
-  // Clicking photo 0 centers photo 0
+  const initialZoom = await mapZoom(page);
+  expect(initialZoom).toBe(6);
+
+  const pin0Before = await pinTipOf(pinById(page, id0));
+  const pin1Before = await pinTipOf(pinById(page, id1));
+  const initialPinDist = Math.hypot(
+    pin1Before.x - pin0Before.x,
+    pin1Before.y - pin0Before.y,
+  );
+  const pin0DistBefore = Math.hypot(pin0Before.x - safe.x, pin0Before.y - safe.y);
+
+  // 1) Clicking a visible photo does NOT zoom in; it gently nudges slightly toward the pin
   await thumb(page, 0).click();
-  await waitForFlyToCenter(page, pinById(page, id0));
-  const beforeMulti = await pinTipOf(pinById(page, id0));
+  await expect
+    .poll(async () => {
+      const tip = await pinTipOf(pinById(page, id0));
+      return Math.hypot(tip.x - pin0Before.x, tip.y - pin0Before.y);
+    })
+    .toBeGreaterThan(15);
+  await waitForPinStable(page, pinById(page, id0));
 
-  // Additive multi-select (Meta/Ctrl+click) on photo 1 must NOT jump the map
+  expect(await mapZoom(page)).toBe(initialZoom);
+  const pin0AfterNudge = await pinTipOf(pinById(page, id0));
+  const pin1AfterNudge = await pinTipOf(pinById(page, id1));
+  const nudgedPinDist = Math.hypot(
+    pin1AfterNudge.x - pin0AfterNudge.x,
+    pin1AfterNudge.y - pin0AfterNudge.y,
+  );
+  expect(Math.abs(nudgedPinDist - initialPinDist)).toBeLessThan(4);
+
+  const nudgeDelta = Math.hypot(
+    pin0AfterNudge.x - pin0Before.x,
+    pin0AfterNudge.y - pin0Before.y,
+  );
+  const pin0DistAfter = Math.hypot(
+    pin0AfterNudge.x - safe.x,
+    pin0AfterNudge.y - safe.y,
+  );
+  expect(nudgeDelta).toBeGreaterThan(15);
+  expect(nudgeDelta).toBeLessThan(115);
+  expect(pin0DistAfter).toBeLessThan(pin0DistBefore - 15);
+  // Still gently off-center (did not snap all the way to center)
+  expect(pin0DistAfter).toBeGreaterThan(80);
+
+  // 2) Additive multi-select (Meta/Ctrl+click) on photo 1 must NOT move or zoom the map
   await thumb(page, 1).click({ modifiers: [MOD] });
   await page.waitForTimeout(350);
-  const afterMulti = await pinTipOf(pinById(page, id0));
-  expect(Math.hypot(afterMulti.x - beforeMulti.x, afterMulti.y - beforeMulti.y)).toBeLessThan(6);
+  const pin0AfterMulti = await pinTipOf(pinById(page, id0));
+  expect(
+    Math.hypot(pin0AfterMulti.x - pin0AfterNudge.x, pin0AfterMulti.y - pin0AfterNudge.y),
+  ).toBeLessThan(4);
+  expect(await mapZoom(page)).toBe(initialZoom);
 
-  // Plain clicking photo 1 moves the map to center on photo 1
+  // 3) Pin tucked behind right MetadataPanel (still inside container) pans into safe center WITHOUT zooming
+  // Hold briefly before mouseup so Leaflet inertia does not fling the pin offscreen.
+  await page.mouse.move(320, 320);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) {
+    await page.mouse.move(320 + (220 * i) / 12, 320);
+  }
+  await page.waitForTimeout(140);
+  await page.mouse.up();
+  await waitForPinStable(page, pinById(page, id1));
+  const occludedPin1 = await pinTipOf(pinById(page, id1));
+  expect(occludedPin1.x).toBeGreaterThan(safe.right);
+  expect(occludedPin1.x).toBeLessThan(1270);
+
   await thumb(page, 1).click();
-  await waitForFlyToCenter(page, pinById(page, id1));
+  await waitForPinNear(page, pinById(page, id1), safe, 12);
+  expect(await mapZoom(page)).toBe(initialZoom);
+
+  // 4) Truly offscreen pin at low zoom moves to safe center at REDUCED zoom (12, not 15)
+  await drag(page, { x: 900, y: 320 }, { x: 200, y: 320 });
+  await drag(page, { x: 900, y: 320 }, { x: 200, y: 320 });
+  await page.waitForTimeout(150);
+  const offscreenPin1 = await pinTipOf(pinById(page, id1));
+  expect(offscreenPin1.x).toBeLessThan(-50);
+
+  await thumb(page, 1).click();
+  await waitForPinNear(page, pinById(page, id1), safe, 14);
+  const offscreenZoom = await mapZoom(page);
+  expect(offscreenZoom).toBe(12);
+  expect(offscreenZoom).toBeLessThan(15);
+
+  // 5) When already zoomed in (>= 12), clicking an offscreen pin preserves current zoom
+  await page.getByTestId("pom-zoom-in").click();
+  await expect.poll(() => mapZoom(page)).toBe(13);
+  await waitForPinStable(page, pinById(page, id1));
+  await page.getByTestId("pom-zoom-in").click();
+  await expect.poll(() => mapZoom(page)).toBe(14);
+  await waitForPinStable(page, pinById(page, id1));
+
+  await drag(page, { x: 900, y: 320 }, { x: 200, y: 320 });
+  await drag(page, { x: 900, y: 320 }, { x: 200, y: 320 });
+  await page.waitForTimeout(150);
+  const offscreenHighZoom = await pinTipOf(pinById(page, id1));
+  expect(offscreenHighZoom.x).toBeLessThan(-50);
+
+  await thumb(page, 1).click();
+  await waitForPinNear(page, pinById(page, id1), safe, 14);
+  expect(await mapZoom(page)).toBe(14);
   await assertAlive(page);
 });
 

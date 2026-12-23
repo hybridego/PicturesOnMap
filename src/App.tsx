@@ -12,6 +12,7 @@ import { Filmstrip, type RevealPhotoRequest } from "./components/Filmstrip";
 import { EmptyState } from "./components/EmptyState";
 import { SaveModal } from "./components/SaveModal";
 import { GpxPanel } from "./components/GpxPanel";
+import { MetadataPanel } from "./components/MetadataPanel";
 import { QuickView } from "./components/QuickView";
 import { AbsorbDialog } from "./components/AbsorbDialog";
 import { PlaceDragGhost } from "./components/PlaceDragGhost";
@@ -38,6 +39,7 @@ import type {
   BaseMapMode,
   FilmstripSort,
   FitRequest,
+  FlyToRequest,
   GpsPoint,
   GpxTrack,
   Photo,
@@ -73,10 +75,7 @@ export default function App() {
 
   const [baseMap, setBaseMap] = useState<BaseMapMode>("map");
   const flyNonceRef = useRef(0);
-  const [flyToRequest, setFlyToRequest] = useState<{
-    gps: GpsPoint;
-    nonce: number;
-  } | null>(null);
+  const [flyToRequest, setFlyToRequest] = useState<FlyToRequest | null>(null);
   const fitNonceRef = useRef(0);
   const [fitRequest, setFitRequest] = useState<FitRequest | null>(null);
   const [stageInsets, setStageInsets] = useState(DEFAULT_STAGE_INSETS);
@@ -115,6 +114,25 @@ export default function App() {
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const shortcutHelpOpenRef = useRef(shortcutHelpOpen);
   shortcutHelpOpenRef.current = shortcutHelpOpen;
+
+  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1120 : true,
+  );
+  const userToggledRightPanelRef = useRef(false);
+
+  const toggleRightPanel = useCallback(() => {
+    userToggledRightPanelRef.current = true;
+    setRightPanelOpen((prev) => !prev);
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (userToggledRightPanelRef.current) return;
+      setRightPanelOpen(window.innerWidth >= 1120);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const isModalOpenRef = useRef(false);
   isModalOpenRef.current = !!photosApi.saveProgress || absorbOpen;
@@ -198,7 +216,7 @@ export default function App() {
     return () => ro?.disconnect();
   }, [measureStageInsets]);
 
-  // Derived synchronously so MapCanvas receives left: 344 on the exact render gpxLine arrives.
+  // Derived synchronously so MapCanvas receives updated side-panel padding on the exact render.
   const fitPadding = useMemo(
     () => ({
       // Pin head extends 66-74px above anchor tip; clear docked Header cleanly
@@ -207,10 +225,10 @@ export default function App() {
       bottom: stageInsets.stageBottomInset + 22,
       // Clear left-docked Lightroom GpxPanel (308px + half-pin margin)
       left: gpxTrack ? 344 : 48,
-      // Docked bottom MapToolbar frees the entire right map edge
-      right: 48,
+      // Clear right-docked Lightroom MetadataPanel (264px + half-pin margin)
+      right: rightPanelOpen ? 300 : 48,
     }),
-    [stageInsets.stageTop, stageInsets.stageBottomInset, gpxTrack],
+    [stageInsets.stageTop, stageInsets.stageBottomInset, gpxTrack, rightPanelOpen],
   );
 
   const patchSettings = useCallback((patch: Partial<AppSettings>) => {
@@ -404,6 +422,13 @@ export default function App() {
       if (e.key === "?") {
         e.preventDefault();
         setShortcutHelpOpen((prev) => !prev);
+        return;
+      }
+
+      // F8 toggles Lightroom Right Metadata Panel
+      if (e.key === "F8") {
+        e.preventDefault();
+        toggleRightPanel();
         return;
       }
 
@@ -658,7 +683,11 @@ export default function App() {
           );
         }
       } else {
-        setFlyToRequest({ gps: parsed, nonce: ++flyNonceRef.current });
+        setFlyToRequest({
+          gps: parsed,
+          nonce: ++flyNonceRef.current,
+          mode: "search",
+        });
         setToast(`좌표로 이동: ${parsed.lat.toFixed(5)}, ${parsed.lon.toFixed(5)}`);
       }
     };
@@ -672,7 +701,7 @@ export default function App() {
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("paste", onPaste);
     };
-  }, [backendOk, handleRedo, handleUndo, requestReveal]);
+  }, [backendOk, handleRedo, handleUndo, requestReveal, toggleRightPanel]);
 
   // Unsaved-changes guard on window close (registered once, reads latest state via ref)
   useEffect(() => {
@@ -769,6 +798,7 @@ export default function App() {
     setFlyToRequest({
       gps: { lat: hit.lat, lon: hit.lon },
       nonce: ++flyNonceRef.current,
+      mode: "search",
     });
   }, []);
 
@@ -833,6 +863,18 @@ export default function App() {
     apiRef.current.selectMany([id]);
   }, []);
 
+  const handleInspectorApplyGps = useCallback((ids: string[], gps: GpsPoint) => {
+    const n = apiRef.current.placeIdsAt(ids, gps);
+    if (n > 0) {
+      setFlyToRequest({ gps, nonce: ++flyNonceRef.current, mode: "photo" });
+      setToast(
+        n === 1
+          ? `좌표 적용 (${gps.lat.toFixed(5)}, ${gps.lon.toFixed(5)})`
+          : `${n}장에 좌표 일괄 적용`,
+      );
+    }
+  }, []);
+
   const handleDropPhotos = useCallback((ids: string[], gps: GpsPoint) => {
     apiRef.current.placeIdsAt(ids, gps);
     apiRef.current.selectMany(ids);
@@ -841,7 +883,11 @@ export default function App() {
   const handleFlyTo = useCallback((id: string) => {
     const photo = apiRef.current.photos.find((p) => p.id === id);
     if (!photo?.gps) return;
-    setFlyToRequest({ gps: photo.gps, nonce: ++flyNonceRef.current });
+    setFlyToRequest({
+      gps: photo.gps,
+      nonce: ++flyNonceRef.current,
+      mode: "photo",
+    });
   }, []);
 
   const handleSave = useCallback(() => {
@@ -1185,6 +1231,8 @@ export default function App() {
           onOpenGpx={handleOpenGpxClick}
           onOpenAbsorb={openAbsorb}
           gpxActive={!!gpxTrack}
+          rightPanelOpen={rightPanelOpen}
+          onToggleRightPanel={toggleRightPanel}
           settings={settings}
           onSettingsChange={patchSettings}
           canUndo={photosApi.canUndo}
@@ -1204,6 +1252,7 @@ export default function App() {
           {photosApi.photos.length === 0 && (
             <EmptyState
               trackOpen={!!gpxTrack}
+              rightPanelOpen={rightPanelOpen}
               onOpenFiles={handleOpenFilesClick}
               onOpenFolder={handleOpenFolderClick}
               onLoadSamples={() => {
@@ -1248,15 +1297,37 @@ export default function App() {
             />
           )}
 
+          <MetadataPanel
+            open={rightPanelOpen}
+            onToggle={toggleRightPanel}
+            selectedPhotos={photosApi.selectedPhotos}
+            totalCount={photosApi.photos.length}
+            placedCount={photosApi.placedPhotos.length}
+            unplacedCount={photosApi.unplacedCount}
+            dirtyCount={photosApi.dirtyCount}
+            filterMode={photosApi.filterMode}
+            onFilterModeChange={photosApi.setFilterMode}
+            onApplyGps={handleInspectorApplyGps}
+            onSetDirection={handleDirectionChange}
+            onClearDirection={handleClearDirection}
+            onClearLocations={handleClearLocations}
+            onRevertToDisk={handleRevertToDisk}
+            onFlyTo={handleFlyTo}
+            onCopyGps={handleCopyGps}
+            onQuickView={handleOpenQuickView}
+          />
+
           {activeToast && (
             <div
               role="status"
               aria-live="polite"
               data-testid="pom-toast"
-              className={`pointer-events-auto pom-pop-in absolute right-3 top-3 z-30 flex max-w-sm items-center gap-2 rounded-[4px] border bg-[var(--pom-surface-glass)] px-3 py-2 text-xs font-medium shadow-[var(--pom-shadow)] backdrop-blur-sm ${
+              className={`pointer-events-auto pom-pop-in absolute top-3 z-30 flex max-w-sm items-center gap-2 rounded-[3px] border bg-[var(--pom-surface-glass)] px-3 py-2 text-xs font-medium shadow-[var(--pom-shadow)] ${
+                rightPanelOpen ? "right-[276px]" : "right-3"
+              } ${
                 photosApi.importError
                   ? "border-[var(--pom-danger)]/55 text-[var(--pom-danger-ink)]"
-                  : "border-[var(--pom-line)] text-[var(--pom-ink)]"
+                  : "border-[#141414] ring-1 ring-inset ring-white/10 text-[var(--pom-ink)]"
               }`}
             >
               <span

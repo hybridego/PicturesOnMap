@@ -241,7 +241,7 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
         if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
       }}
     >
-      <div className="flex h-[28px] items-center gap-1.5 rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-bg)] px-2.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] transition focus-within:border-[var(--pom-accent)] focus-within:ring-2 focus-within:ring-[var(--pom-ring)]">
+      <div className="pom-lr-well flex h-[26px] items-center gap-1.5 rounded-[3px] px-2 transition focus-within:border-[var(--pom-accent)] focus-within:ring-1 focus-within:ring-[var(--pom-ring)]">
         <SearchIcon />
         <input
           ref={inputRef}
@@ -291,7 +291,7 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
         <ul
           id={LISTBOX_ID}
           role="listbox"
-          className="pom-pop-in absolute left-0 right-0 top-[calc(100%+4px)] z-40 min-w-[220px] overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-surface-elev)] py-1 text-[var(--pom-ink)] shadow-[var(--pom-shadow)]"
+          className="pom-pop-in absolute left-0 right-0 top-[calc(100%+4px)] z-40 min-w-[220px] overflow-hidden rounded-[4px] border border-[#141414] bg-[var(--pom-surface-elev)] py-1 text-[var(--pom-ink)] shadow-[var(--pom-shadow)] ring-1 ring-inset ring-white/10"
         >
           {error && (
             <li className="px-3 py-1.5 text-[11.5px] text-[var(--pom-danger-ink)]">
@@ -320,7 +320,7 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
                   onMouseEnter={() => setActiveIndex(idx)}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => selectHit(hit)}
-                  className={`flex w-full items-center gap-2 truncate rounded-[4px] px-2.5 py-1.5 text-left text-[12px] transition ${
+                  className={`flex w-full items-center gap-2 truncate rounded-[2px] px-2.5 py-1.5 text-left text-[12px] transition ${
                     isActive
                       ? "bg-[var(--pom-primary)] font-medium text-white"
                       : "text-[var(--pom-ink)] hover:bg-[var(--pom-control)]"

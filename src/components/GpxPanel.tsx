@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { matchGpx } from "../lib/tauriApi";
-import { CloseIcon } from "./Icons";
+import { CloseIcon, TriangleDownIcon, TriangleRightIcon } from "./Icons";
 import type {
   GpxTrack,
   MatchOptions,
@@ -121,6 +121,11 @@ export function GpxPanel({
     [],
   );
 
+  const [trackSecOpen, setTrackSecOpen] = useState(true);
+  const [clockSecOpen, setClockSecOpen] = useState(true);
+  const [matchSecOpen, setMatchSecOpen] = useState(true);
+  const [failSecOpen, setFailSecOpen] = useState(true);
+
   const [timezoneMinutes, setTimezoneMinutes] = useState(defaultLocalMinutes);
   const [shiftSign, setShiftSign] = useState<"+" | "-">("+");
   const [shiftMin, setShiftMin] = useState(0);
@@ -148,8 +153,6 @@ export function GpxPanel({
     return list;
   }, [photos, effectiveSelectedIds, overwriteGps]);
 
-  // A preview belongs to one exact set of inputs, including the track. Invalidate
-  // it during render so Apply is safe even before the debounce timer starts.
   const request = useMemo(() => {
     const options: MatchOptions = {
       defaultOffsetMinutes: timezoneMinutes,
@@ -222,257 +225,322 @@ export function GpxPanel({
   const hasClockShift = shiftMin !== 0 || shiftSec !== 0;
 
   return (
-    <div
+    <aside
       data-testid="pom-gpx-panel"
-      className="pointer-events-auto absolute inset-y-0 left-0 z-30 flex w-[min(308px,calc(100%-16px))] flex-col overflow-hidden border-r border-[var(--pom-seam)] bg-[var(--pom-surface)] text-[var(--pom-ink)] shadow-[4px_0_20px_rgba(0,0,0,0.42)]"
+      aria-label="GPX 트랙 맞추기 패널"
+      className="pointer-events-auto absolute inset-y-0 left-0 z-30 flex w-[min(308px,calc(100%-16px))] flex-col overflow-hidden border-r border-[var(--pom-seam)] bg-[var(--pom-surface)] text-[var(--pom-ink)] shadow-[4px_0_18px_rgba(0,0,0,0.42)]"
     >
-      {/* Sticky header */}
-      <div className="flex shrink-0 items-start justify-between gap-2 border-b border-[var(--pom-seam)] bg-[var(--pom-surface-elev)] px-3.5 py-2.5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span
-              className="h-2 w-2 shrink-0 rounded-[2px] bg-[var(--pom-accent-strong)]"
-              aria-hidden
-            />
-            <h3 className="truncate text-[13px] font-semibold tracking-tight text-[var(--pom-ink-strong)]">
-              GPX 트랙 맞추기
-            </h3>
-          </div>
-          <p className="mt-0.5 text-[11px] leading-snug text-[var(--pom-muted)]">
-            사진의 촬영 시각과 트랙을 비교해 위치를 찾습니다.
-          </p>
+      {/* Lightroom Side Panel Header Strip */}
+      <div className="pom-lr-bar flex h-[30px] shrink-0 items-center justify-between gap-2 border-b border-[var(--pom-seam)] px-3">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            className="h-2 w-2 shrink-0 rounded-[1px] bg-[var(--pom-accent-strong)]"
+            aria-hidden
+          />
+          <h3 className="truncate text-[12px] font-semibold tracking-tight text-[var(--pom-ink-strong)]">
+            GPX 트랙 맞추기
+          </h3>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] text-[var(--pom-muted)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)]"
-          title="닫기"
-          aria-label="닫기"
-        >
-          <CloseIcon size={12} />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {onFitTrack && (
+            <button
+              type="button"
+              onClick={onFitTrack}
+              className="pom-lr-btn h-[20px] rounded-[2px] px-1.5 text-[10px] font-medium leading-none"
+              title="GPX 트랙 전체 범위로 지도 맞추기"
+            >
+              트랙 보기
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-5 w-5 shrink-0 place-items-center rounded-[2px] text-[var(--pom-muted)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)]"
+            title="닫기"
+            aria-label="닫기"
+          >
+            <CloseIcon size={10} />
+          </button>
+        </div>
       </div>
 
-      {/* Scrollable body */}
-      <div className="pom-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
-        {/* Track summary well */}
-        <div className="mb-3">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--pom-muted)]">
-              트랙 정보
-            </p>
-            {onFitTrack && (
-              <button
-                type="button"
-                onClick={onFitTrack}
-                className="rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-control)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--pom-ink)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)]"
-                title="GPX 트랙 전체 범위로 지도 맞추기"
-              >
-                트랙 보기
-              </button>
-            )}
-          </div>
-          <div className="rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2.5 py-2 text-xs text-[var(--pom-ink)]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate font-medium text-[var(--pom-ink-strong)]">
-                {track.name ?? "이름 없는 트랙"}
-              </span>
-              <span className="shrink-0 text-[11px] tabular-nums text-[var(--pom-muted)]">
-                {track.pointCount}포인트 (시각 {track.timedCount})
-              </span>
-            </div>
-            <p className="mt-1 font-mono text-[11px] tabular-nums text-[var(--pom-subtle)]">
-              {formatTrackRange(
-                track.startUnix,
-                track.endUnix,
-                timezoneMinutes,
+      {/* Scrollable Accordion Stack */}
+      <div className="pom-scroll min-h-0 flex-1 overflow-y-auto">
+        {/* Accordion 1: Track Summary */}
+        <section>
+          <button
+            type="button"
+            aria-expanded={trackSecOpen}
+            onClick={() => setTrackSecOpen((v) => !v)}
+            className="pom-lr-accordion flex h-[26px] w-full items-center gap-1.5 px-2.5 text-left text-[11.5px] font-semibold text-[var(--pom-ink-strong)]"
+          >
+            <span className="text-[var(--pom-muted)]">
+              {trackSecOpen ? (
+                <TriangleDownIcon size={8} />
+              ) : (
+                <TriangleRightIcon size={8} />
               )}
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-3 border-t border-[var(--pom-line)] pt-3">
-          {/* Camera timezone select */}
-          <div>
-            <label
-              htmlFor="gpx-timezone"
-              className="block text-[11px] font-semibold tracking-wide text-[var(--pom-muted)]"
-            >
-              카메라 시간대
-            </label>
-            <select
-              id="gpx-timezone"
-              value={timezoneMinutes}
-              onChange={(e) => setTimezoneMinutes(Number(e.target.value))}
-              className="mt-1.5 h-[28px] w-full rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2 text-xs text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)]"
-            >
-              {timezones.map((tz) => (
-                <option
-                  key={tz.offsetMinutes}
-                  value={tz.offsetMinutes}
-                  className="bg-[var(--pom-well)] text-[var(--pom-ink)]"
-                >
-                  {tz.label}
-                </option>
-              ))}
-            </select>
-            <p className="mt-1 text-[10.5px] leading-snug text-[var(--pom-subtle)]">
-              파일에 시간대 정보가 있는 사진은 파일 값을 우선 사용
-            </p>
-          </div>
-
-          {/* Camera clock shift */}
-          <div className="border-t border-[var(--pom-line)] pt-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="block text-[11px] font-semibold tracking-wide text-[var(--pom-muted)]">
-                카메라 시계 보정
-              </span>
-              {hasClockShift && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShiftSign("+");
-                    setShiftMin(0);
-                    setShiftSec(0);
-                  }}
-                  className="rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-[var(--pom-link)] transition hover:bg-[var(--pom-accent-soft)]"
-                >
-                  0초로
-                </button>
-              )}
-            </div>
-            <div className="mt-1.5 flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setShiftSign((s) => (s === "+" ? "-" : "+"))}
-                className="h-[28px] w-[28px] shrink-0 rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] font-mono text-xs font-semibold text-[var(--pom-ink-strong)] transition hover:bg-[var(--pom-control-hover)] active:bg-[var(--pom-control-active)]"
-                title="부호 전환 (+ / −)"
-              >
-                {shiftSign}
-              </button>
-              <label className="flex flex-1 items-center gap-1">
-                <input
-                  type="number"
-                  min={0}
-                  max={1440}
-                  value={shiftMin}
-                  onChange={(e) =>
-                    setShiftMin(clampInt(e.target.value, 0, 1440, 0))
-                  }
-                  className="h-[28px] w-full rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)]"
-                />
-                <span className="text-[11px] text-[var(--pom-muted)]">분</span>
-              </label>
-              <label className="flex flex-1 items-center gap-1">
-                <input
-                  type="number"
-                  min={0}
-                  max={59}
-                  value={shiftSec}
-                  onChange={(e) =>
-                    setShiftSec(clampInt(e.target.value, 0, 59, 0))
-                  }
-                  className="h-[28px] w-full rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)]"
-                />
-                <span className="text-[11px] text-[var(--pom-muted)]">초</span>
-              </label>
-            </div>
-            <p className="mt-1 text-[10.5px] leading-snug text-[var(--pom-subtle)]">
-              카메라 시계가 느리면 +, 빠르면 −로 보정
-            </p>
-          </div>
-
-          {/* Max gap & target scope */}
-          <div className="space-y-2.5 border-t border-[var(--pom-line)] pt-3">
-            <label className="flex items-center justify-between gap-2 text-xs text-[var(--pom-ink)]">
-              <span className="shrink-0 text-[11px] font-semibold tracking-wide text-[var(--pom-muted)]">
-                허용 간격
-              </span>
-              <span className="flex items-center gap-1.5">
-                <input
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={maxGapMinutes}
-                  onChange={(e) =>
-                    setMaxGapMinutes(clampInt(e.target.value, 1, 1440, 1))
-                  }
-                  className="h-[26px] w-16 rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)]"
-                />
-                <span className="text-[11px] text-[var(--pom-muted)]">분</span>
-              </span>
-            </label>
-
-            <label className="flex items-center justify-between gap-2 text-xs text-[var(--pom-ink)]">
-              <span className="shrink-0 text-[11px] font-semibold tracking-wide text-[var(--pom-muted)]">
-                대상
-              </span>
-              <select
-                value={scope}
-                onChange={(e) => setScope(e.target.value as "selected" | "all")}
-                className="h-[26px] w-[164px] rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2 text-xs text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {(selectedCount > 0 || scope === "selected") && (
-                  <option
-                    value="selected"
-                    className="bg-[var(--pom-well)] text-[var(--pom-ink)]"
-                  >
-                    선택한 {selectedCount}장
-                  </option>
-                )}
-                <option
-                  value="all"
-                  className="bg-[var(--pom-well)] text-[var(--pom-ink)]"
-                >
-                  전체 ({totalCount}장)
-                </option>
-              </select>
-            </label>
-
-            {/* Overwrite GPS checkbox */}
-            <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-[var(--pom-ink)]">
-              <input
-                type="checkbox"
-                checked={overwriteGps}
-                onChange={(e) => setOverwriteGps(e.target.checked)}
-                className="h-3.5 w-3.5 rounded-[3px] accent-[var(--pom-accent)]"
-              />
-              <span>이미 위치가 있는 사진도 덮어쓰기</span>
-            </label>
-          </div>
-        </div>
-
-        {failures.length > 0 && (
-          <div className="mt-3 border-t border-[var(--pom-line)] pt-3">
-            <p className="mb-1.5 text-[10.5px] font-semibold tracking-wide text-[var(--pom-muted)]">
-              매칭 실패 ({failures.length})
-            </p>
-            <div className="pom-scroll max-h-24 overflow-y-auto rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] p-2">
-              <div className="space-y-1">
-                {failures.map((f) => (
-                  <div
-                    key={f.photoId}
-                    className="flex items-center justify-between gap-2 text-[11px]"
-                  >
-                    <span className="truncate font-medium text-[var(--pom-ink)]">
-                      {f.photoName}
-                    </span>
-                    <span className="shrink-0 text-[var(--pom-danger-ink)]">
-                      {f.message}
-                    </span>
-                  </div>
-                ))}
+            </span>
+            <span>트랙 정보</span>
+          </button>
+          {trackSecOpen && (
+            <div className="px-3 py-2.5">
+              <div className="pom-lr-well rounded-[2px] px-2.5 py-2 text-xs text-[var(--pom-ink)]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium text-[var(--pom-ink-strong)]">
+                    {track.name ?? "이름 없는 트랙"}
+                  </span>
+                  <span className="shrink-0 text-[10.5px] tabular-nums text-[var(--pom-muted)]">
+                    {track.pointCount}포인트 (시각 {track.timedCount})
+                  </span>
+                </div>
+                <p className="mt-1 font-mono text-[10.5px] tabular-nums text-[var(--pom-subtle)]">
+                  {formatTrackRange(
+                    track.startUnix,
+                    track.endUnix,
+                    timezoneMinutes,
+                  )}
+                </p>
               </div>
             </div>
-          </div>
+          )}
+        </section>
+
+        {/* Accordion 2: Timezone & Clock Shift */}
+        <section>
+          <button
+            type="button"
+            aria-expanded={clockSecOpen}
+            onClick={() => setClockSecOpen((v) => !v)}
+            className="pom-lr-accordion flex h-[26px] w-full items-center gap-1.5 px-2.5 text-left text-[11.5px] font-semibold text-[var(--pom-ink-strong)]"
+          >
+            <span className="text-[var(--pom-muted)]">
+              {clockSecOpen ? (
+                <TriangleDownIcon size={8} />
+              ) : (
+                <TriangleRightIcon size={8} />
+              )}
+            </span>
+            <span>시간대 및 시계 보정</span>
+          </button>
+          {clockSecOpen && (
+            <div className="space-y-2.5 px-3 py-2.5">
+              <div>
+                <label
+                  htmlFor="gpx-timezone"
+                  className="block text-[11px] font-medium text-[var(--pom-muted)]"
+                >
+                  카메라 시간대
+                </label>
+                <select
+                  id="gpx-timezone"
+                  value={timezoneMinutes}
+                  onChange={(e) => setTimezoneMinutes(Number(e.target.value))}
+                  className="pom-lr-well mt-1 h-[26px] w-full rounded-[2px] px-2 text-xs text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--pom-ring)]"
+                >
+                  {timezones.map((tz) => (
+                    <option
+                      key={tz.offsetMinutes}
+                      value={tz.offsetMinutes}
+                      className="bg-[var(--pom-bg)] text-[var(--pom-ink)]"
+                    >
+                      {tz.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[10px] leading-snug text-[var(--pom-subtle)]">
+                  파일에 시간대 정보가 있는 사진은 파일 값을 우선 사용
+                </p>
+              </div>
+
+              <div className="border-t border-[#363636] pt-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="block text-[11px] font-medium text-[var(--pom-muted)]">
+                    카메라 시계 보정
+                  </span>
+                  {hasClockShift && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShiftSign("+");
+                        setShiftMin(0);
+                        setShiftSec(0);
+                      }}
+                      className="rounded-[2px] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--pom-link)] transition hover:bg-[var(--pom-accent-soft)]"
+                    >
+                      0초로
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShiftSign((s) => (s === "+" ? "-" : "+"))}
+                    className="pom-lr-btn h-[25px] w-[26px] shrink-0 rounded-[2px] font-mono text-xs font-semibold text-[var(--pom-ink-strong)]"
+                    title="부호 전환 (+ / −)"
+                  >
+                    {shiftSign}
+                  </button>
+                  <label className="flex flex-1 items-center gap-1">
+                    <input
+                      type="number"
+                      min={0}
+                      max={1440}
+                      value={shiftMin}
+                      onChange={(e) =>
+                        setShiftMin(clampInt(e.target.value, 0, 1440, 0))
+                      }
+                      className="pom-lr-well h-[25px] w-full rounded-[2px] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--pom-ring)]"
+                    />
+                    <span className="text-[11px] text-[var(--pom-muted)]">분</span>
+                  </label>
+                  <label className="flex flex-1 items-center gap-1">
+                    <input
+                      type="number"
+                      min={0}
+                      max={59}
+                      value={shiftSec}
+                      onChange={(e) =>
+                        setShiftSec(clampInt(e.target.value, 0, 59, 0))
+                      }
+                      className="pom-lr-well h-[25px] w-full rounded-[2px] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--pom-ring)]"
+                    />
+                    <span className="text-[11px] text-[var(--pom-muted)]">초</span>
+                  </label>
+                </div>
+                <p className="mt-1 text-[10px] leading-snug text-[var(--pom-subtle)]">
+                  카메라 시계가 느리면 +, 빠르면 −로 보정
+                </p>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Accordion 3: Match Options */}
+        <section>
+          <button
+            type="button"
+            aria-expanded={matchSecOpen}
+            onClick={() => setMatchSecOpen((v) => !v)}
+            className="pom-lr-accordion flex h-[26px] w-full items-center gap-1.5 px-2.5 text-left text-[11.5px] font-semibold text-[var(--pom-ink-strong)]"
+          >
+            <span className="text-[var(--pom-muted)]">
+              {matchSecOpen ? (
+                <TriangleDownIcon size={8} />
+              ) : (
+                <TriangleRightIcon size={8} />
+              )}
+            </span>
+            <span>매칭 설정</span>
+          </button>
+          {matchSecOpen && (
+            <div className="space-y-2.5 px-3 py-2.5">
+              <label className="flex items-center justify-between gap-2 text-xs text-[var(--pom-ink)]">
+                <span className="shrink-0 text-[11px] font-medium text-[var(--pom-muted)]">
+                  허용 간격
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={maxGapMinutes}
+                    onChange={(e) =>
+                      setMaxGapMinutes(clampInt(e.target.value, 1, 1440, 1))
+                    }
+                    className="pom-lr-well h-[25px] w-16 rounded-[2px] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--pom-ring)]"
+                  />
+                  <span className="text-[11px] text-[var(--pom-muted)]">분</span>
+                </span>
+              </label>
+
+              <label className="flex items-center justify-between gap-2 text-xs text-[var(--pom-ink)]">
+                <span className="shrink-0 text-[11px] font-medium text-[var(--pom-muted)]">
+                  대상
+                </span>
+                <select
+                  value={scope}
+                  onChange={(e) => setScope(e.target.value as "selected" | "all")}
+                  className="pom-lr-well h-[25px] w-[164px] rounded-[2px] px-2 text-xs text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--pom-ring)] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {(selectedCount > 0 || scope === "selected") && (
+                    <option
+                      value="selected"
+                      className="bg-[var(--pom-bg)] text-[var(--pom-ink)]"
+                    >
+                      선택한 {selectedCount}장
+                    </option>
+                  )}
+                  <option
+                    value="all"
+                    className="bg-[var(--pom-bg)] text-[var(--pom-ink)]"
+                  >
+                    전체 ({totalCount}장)
+                  </option>
+                </select>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11.5px] text-[var(--pom-ink)]">
+                <input
+                  type="checkbox"
+                  checked={overwriteGps}
+                  onChange={(e) => setOverwriteGps(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded-[2px] accent-[var(--pom-accent)]"
+                />
+                <span>이미 위치가 있는 사진도 덮어쓰기</span>
+              </label>
+            </div>
+          )}
+        </section>
+
+        {/* Accordion 4: Failures (when any) */}
+        {failures.length > 0 && (
+          <section>
+            <button
+              type="button"
+              aria-expanded={failSecOpen}
+              onClick={() => setFailSecOpen((v) => !v)}
+              className="pom-lr-accordion flex h-[26px] w-full items-center gap-1.5 px-2.5 text-left text-[11.5px] font-semibold text-[var(--pom-ink-strong)]"
+            >
+              <span className="text-[var(--pom-muted)]">
+                {failSecOpen ? (
+                  <TriangleDownIcon size={8} />
+                ) : (
+                  <TriangleRightIcon size={8} />
+                )}
+              </span>
+              <span>매칭 실패 ({failures.length})</span>
+            </button>
+            {failSecOpen && (
+              <div className="px-3 py-2">
+                <div className="pom-scroll pom-lr-well max-h-24 overflow-y-auto rounded-[2px] p-2">
+                  <div className="space-y-1">
+                    {failures.map((f) => (
+                      <div
+                        key={f.photoId}
+                        className="flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <span className="truncate font-medium text-[var(--pom-ink)]">
+                          {f.photoName}
+                        </span>
+                        <span className="shrink-0 text-[var(--pom-danger-ink)]">
+                          {f.message}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
         )}
       </div>
 
-      {/* Sticky footer */}
-      <div className="shrink-0 border-t border-[var(--pom-seam)] bg-[var(--pom-surface-elev)] px-3.5 py-2.5">
+      {/* Beveled Lightroom Footer */}
+      <div className="pom-lr-toolbar shrink-0 border-t border-[var(--pom-seam)] px-3 py-2.5">
         <div
           role="status"
-          className="text-[11.5px] tabular-nums text-[var(--pom-muted)]"
+          className="text-[11px] tabular-nums text-[var(--pom-muted)]"
         >
           {totalCount === 0 ? (
             "사진을 먼저 가져오세요."
@@ -505,12 +573,12 @@ export function GpxPanel({
                 onApply(suggestions);
               }
             }}
-            className="pom-primary h-[30px] w-full px-3 text-xs"
+            className="pom-primary h-[28px] w-full border border-[#0f488f] px-3 text-xs"
           >
             {current?.error ? "다시 시도" : `적용 (${matchedCount})`}
           </button>
         </div>
       </div>
-    </div>
+    </aside>
   );
 }

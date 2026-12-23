@@ -45,8 +45,8 @@ export function AbsorbDialog({
 
   return (
     <Modal labelledBy="absorb-dialog-title" onDismiss={onCancel}>
-      <div className="pom-pop-in flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-surface-elev)] text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)]">
-        <div className="shrink-0 border-b border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-3.5">
+      <div className="pom-pop-in flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-[4px] border border-[#141414] bg-[var(--pom-surface)] text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)] ring-1 ring-inset ring-white/8">
+        <div className="pom-lr-bar shrink-0 border-b border-[var(--pom-seam)] px-4 py-3">
           <div className="flex items-start justify-between gap-2">
             <div>
               <h2
@@ -102,7 +102,7 @@ export function AbsorbDialog({
                     (nextSign === "-" ? -1 : 1) * (shiftMin * 60 + shiftSec),
                   );
                 }}
-                className="h-[26px] w-[26px] rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] font-mono text-xs font-semibold text-[var(--pom-ink-strong)] transition hover:bg-[var(--pom-control-hover)] active:bg-[var(--pom-control-active)]"
+                className="pom-lr-btn h-[25px] w-[25px] rounded-[2px] font-mono text-xs font-semibold text-[var(--pom-ink-strong)]"
                 title="부호 전환 (+ 느린 시계 / − 빠른 시계)"
               >
                 {shiftSign}
@@ -120,7 +120,7 @@ export function AbsorbDialog({
                       (shiftSign === "-" ? -1 : 1) * (val * 60 + shiftSec),
                     );
                   }}
-                  className="h-[26px] w-14 rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-bg)] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)]"
+                  className="pom-lr-well h-[25px] w-14 rounded-[2px] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--pom-ring)]"
                 />
                 <span className="text-[11px] text-[var(--pom-muted)]">분</span>
               </label>
@@ -137,7 +137,7 @@ export function AbsorbDialog({
                       (shiftSign === "-" ? -1 : 1) * (shiftMin * 60 + val),
                     );
                   }}
-                  className="h-[26px] w-14 rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-bg)] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)]"
+                  className="pom-lr-well h-[25px] w-14 rounded-[2px] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--pom-ring)]"
                 />
                 <span className="text-[11px] text-[var(--pom-muted)]">초</span>
               </label>
@@ -177,7 +177,7 @@ export function AbsorbDialog({
                 {proposals.map((p) => (
                   <li
                     key={p.photoId}
-                    className="rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-surface)] px-3 py-2"
+                    className="rounded-[3px] border border-[#1a1a1a] bg-[var(--pom-well)] px-3 py-2"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -208,11 +208,11 @@ export function AbsorbDialog({
           )}
         </div>
 
-        <div className="flex shrink-0 justify-end gap-2 border-t border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-2.5">
+        <div className="pom-lr-toolbar flex shrink-0 justify-end gap-2 border-t border-[var(--pom-seam)] px-4 py-2.5">
           <button
             type="button"
             onClick={onCancel}
-            className="h-[28px] rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] px-3.5 text-xs font-medium text-[var(--pom-ink)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)] active:bg-[var(--pom-control-active)]"
+            className="pom-lr-btn h-[27px] rounded-[3px] px-3.5 text-xs font-medium"
           >
             취소
           </button>
@@ -220,7 +220,7 @@ export function AbsorbDialog({
             type="button"
             disabled={proposals.length === 0}
             onClick={onConfirm}
-            className="pom-primary h-[28px] px-3.5 text-xs"
+            className="pom-primary h-[27px] border border-[#0f488f] px-3.5 text-xs"
           >
             {proposals.length}장 적용
           </button>

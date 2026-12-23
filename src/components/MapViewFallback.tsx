@@ -33,39 +33,25 @@ import {
   OSM_ATTRIBUTION,
   OSM_STREET_URL_SUBDOMAINS,
 } from "../lib/tileSources";
-import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
+import {
+  clampMapPadding,
+  getSafeViewport,
+  LEAFLET_PHOTO_MIN_ZOOM,
+  LEAFLET_SEARCH_MIN_ZOOM,
+  LEAFLET_SINGLE_FIT_ZOOM,
+  planMapFlyTo,
+  type MapPadding,
+} from "../lib/mapNavigation";
+import type { BaseMapMode, FlyToRequest, GpsPoint, Photo } from "../lib/types";
 
-type FitPadding = { top: number; bottom: number; left: number; right: number };
-
-const DEFAULT_FIT_PADDING: FitPadding = {
-  top: 148,
-  bottom: 224,
-  left: 52,
-  right: 92,
-};
+type FitPadding = MapPadding;
 
 function clampFitPadding(
   map: L.Map,
   raw?: FitPadding,
 ): { paddingTopLeft: [number, number]; paddingBottomRight: [number, number] } {
-  const pad = raw ?? DEFAULT_FIT_PADDING;
   const size = map.getSize();
-  const maxV = Math.max(0, size.y - 100);
-  const maxH = Math.max(0, size.x - 100);
-  let top = Math.max(0, pad.top);
-  let bottom = Math.max(0, pad.bottom);
-  if (top + bottom > maxV && top + bottom > 0) {
-    const scale = maxV / (top + bottom);
-    top = Math.floor(top * scale);
-    bottom = Math.floor(bottom * scale);
-  }
-  let left = Math.max(0, pad.left);
-  let right = Math.max(0, pad.right);
-  if (left + right > maxH && left + right > 0) {
-    const scale = maxH / (left + right);
-    left = Math.floor(left * scale);
-    right = Math.floor(right * scale);
-  }
+  const { top, bottom, left, right } = clampMapPadding(size.x, size.y, raw);
   return {
     paddingTopLeft: [left, top],
     paddingBottomRight: [right, bottom],
@@ -76,7 +62,7 @@ type Props = {
   photos: Photo[];
   selectedIds: Set<string>;
   baseMap: BaseMapMode;
-  flyToRequest: { gps: GpsPoint; nonce: number } | null;
+  flyToRequest: FlyToRequest | null;
   fitRequest?: { points: GpsPoint[]; nonce: number } | null;
   zoomRequest?: { delta: 1 | -1; nonce: number } | null;
   onZoomBoundsChange?: (bounds: { canZoomIn: boolean; canZoomOut: boolean }) => void;
@@ -392,6 +378,7 @@ export function MapViewFallback({
     });
     const emitZoomBounds = () => {
       const z = map.getZoom();
+      el.dataset.pomZoom = String(z);
       onZoomBoundsChangeRef.current?.({
         canZoomIn: z < map.getMaxZoom(),
         canZoomOut: z > map.getMinZoom(),
@@ -1212,13 +1199,67 @@ export function MapViewFallback({
       window.cancelAnimationFrame(zoomDrainRafRef.current);
       zoomDrainRafRef.current = 0;
     }
+    map.stop();
     map.invalidateSize({ pan: false });
+    const size = map.getSize();
     const target = L.latLng(flyToRequest.gps.lat, flyToRequest.gps.lon);
-    const zoom = Math.max(map.getZoom(), 15);
+    const targetScreenPt = map.latLngToContainerPoint(target);
+    const plan = planMapFlyTo({
+      mode: flyToRequest.mode,
+      currentZoom: map.getZoom(),
+      minZoom: map.getMinZoom(),
+      maxZoom: map.getMaxZoom(),
+      containerWidth: size.x,
+      containerHeight: size.y,
+      padding: fitPaddingRef.current,
+      targetScreenPt,
+      photoMinZoom: LEAFLET_PHOTO_MIN_ZOOM,
+      searchMinZoom: LEAFLET_SEARCH_MIN_ZOOM,
+    });
+
+    if (plan.kind === "none") return;
+
+    if (plan.kind === "nudge") {
+      const nextCenter = map.containerPointToLatLng(
+        L.point(size.x / 2 + plan.panDeltaX, size.y / 2 + plan.panDeltaY),
+      );
+      map.panTo(nextCenter, {
+        animate: true,
+        duration: plan.durationMs / 1000,
+        easeLinearity: 0.25,
+      });
+      return;
+    }
+
+    const adjustedCenterAtZoom = (zoom: number) => {
+      const targetWorldPx = map.project(target, zoom);
+      return map.unproject(
+        L.point(
+          targetWorldPx.x - plan.safeCenterOffsetX,
+          targetWorldPx.y - plan.safeCenterOffsetY,
+        ),
+        zoom,
+      );
+    };
+
+    if (plan.kind === "pan") {
+      const adjusted = adjustedCenterAtZoom(map.getZoom());
+      map.panTo(adjusted, {
+        animate: true,
+        duration: plan.durationMs / 1000,
+        easeLinearity: 0.25,
+      });
+      return;
+    }
+
+    const adjusted = adjustedCenterAtZoom(plan.zoom);
     try {
-      map.flyTo(target, zoom, { duration: 0.5, easeLinearity: 0.25 });
+      map.flyTo(adjusted, plan.zoom, {
+        duration: plan.durationMs / 1000,
+        easeLinearity: 0.25,
+      });
     } catch {
-      map.setView(target, zoom, { animate: true });
+      map.setView(adjusted, plan.zoom, { animate: true });
     }
   }, [flyToRequest]);
 
@@ -1234,10 +1275,23 @@ export function MapViewFallback({
     if (fitRequest.points.length === 1) {
       const pt = fitRequest.points[0];
       const target = L.latLng(pt.lat, pt.lon);
+      const size = map.getSize();
+      const safe = getSafeViewport(size.x, size.y, fitPaddingRef.current);
+      const targetWorldPx = map.project(target, LEAFLET_SINGLE_FIT_ZOOM);
+      const adjusted = map.unproject(
+        L.point(
+          targetWorldPx.x - (safe.centerX - size.x / 2),
+          targetWorldPx.y - (safe.centerY - size.y / 2),
+        ),
+        LEAFLET_SINGLE_FIT_ZOOM,
+      );
       try {
-        map.flyTo(target, 15, { duration: 0.9, easeLinearity: 0.25 });
+        map.flyTo(adjusted, LEAFLET_SINGLE_FIT_ZOOM, {
+          duration: 0.75,
+          easeLinearity: 0.25,
+        });
       } catch {
-        map.setView(target, 15);
+        map.setView(adjusted, LEAFLET_SINGLE_FIT_ZOOM);
       }
     } else {
       const bounds = L.latLngBounds(

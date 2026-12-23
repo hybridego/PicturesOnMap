@@ -22,7 +22,7 @@ type MapToolbarProps = MapControlsProps & {
 };
 
 /**
- * Docked Adobe Lightroom Classic Map Toolbar Strip (~34px),
+ * Docked Adobe Lightroom Classic Map Toolbar Strip (32px),
  * anchored directly between the Map stage and the Filmstrip tray.
  *
  * Left: Map style (지도|위성), Breadcrumb (경로), system badges, attribution
@@ -47,14 +47,14 @@ export const MapToolbar = memo(function MapToolbar({
   return (
     <div
       data-testid="pom-map-toolbar"
-      className="pointer-events-auto relative z-20 flex h-[34px] shrink-0 items-center justify-between gap-2.5 border-t border-[var(--pom-seam)] bg-[var(--pom-surface)] px-3 shadow-[inset_0_1px_0_var(--pom-line-subtle)]"
+      className="pom-lr-toolbar pointer-events-auto relative z-20 flex h-[32px] shrink-0 items-center justify-between gap-2.5 border-t border-[var(--pom-seam)] px-3"
     >
       {/* Left: Lightroom Map Style + Breadcrumb + Attribution */}
       <div className="flex shrink-0 items-center gap-2">
         <div
           role="group"
           aria-label="지도 스타일"
-          className="flex h-[24px] items-stretch overflow-hidden rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-bg)] p-[1px]"
+          className="pom-lr-well flex h-[22px] items-stretch overflow-hidden rounded-[3px] p-[1px]"
         >
           {(
             [
@@ -69,10 +69,10 @@ export const MapToolbar = memo(function MapToolbar({
                 type="button"
                 aria-pressed={active}
                 onClick={() => onBaseMapChange(mode)}
-                className={`h-full whitespace-nowrap rounded-[3px] px-2.5 text-[11.5px] leading-none transition ${
+                className={`h-full whitespace-nowrap rounded-[2px] px-2.5 text-[11px] leading-none transition ${
                   active
-                    ? "bg-[var(--pom-control-active)] font-medium text-[var(--pom-ink-strong)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                    : "text-[var(--pom-muted)] hover:bg-[var(--pom-control)] hover:text-[var(--pom-ink)]"
+                    ? "bg-gradient-to-b from-[#555555] to-[#474747] font-semibold text-[var(--pom-ink-strong)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                    : "text-[var(--pom-muted)] hover:bg-[#303030] hover:text-[var(--pom-ink)]"
                 }`}
               >
                 {label}
@@ -86,10 +86,10 @@ export const MapToolbar = memo(function MapToolbar({
           role="switch"
           aria-checked={showBreadcrumb}
           onClick={onToggleBreadcrumb}
-          className={`inline-flex h-[24px] items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2 text-[11.5px] leading-none transition ${
+          className={`inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-[3px] border px-2 text-[11px] leading-none transition ${
             showBreadcrumb
-              ? "border-[var(--pom-map-accent)]/55 bg-[var(--pom-map-accent)]/15 font-medium text-[var(--pom-map-accent-bright)]"
-              : "border-[var(--pom-line)] bg-[var(--pom-control)]/55 text-[var(--pom-muted)] hover:bg-[var(--pom-control)] hover:text-[var(--pom-ink)]"
+              ? "border-[#181818] bg-[#242424] font-semibold text-[var(--pom-map-accent-bright)] shadow-[inset_0_1px_2px_rgba(0,0,0,0.55)]"
+              : "border-[#1b1b1b] bg-gradient-to-b from-[#454545] to-[#393939] text-[var(--pom-muted)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:from-[#505050] hover:to-[#434343] hover:text-[var(--pom-ink)]"
           }`}
           title="촬영 시각 순으로 핀을 점선으로 연결"
         >
@@ -97,18 +97,21 @@ export const MapToolbar = memo(function MapToolbar({
             className={`h-1.5 w-1.5 rounded-full transition ${
               showBreadcrumb
                 ? "bg-[var(--pom-map-accent)]"
-                : "bg-[var(--pom-subtle)]/50"
+                : "bg-[#707070]"
             }`}
             aria-hidden
           />
           경로
         </button>
 
-        <span className="h-3.5 w-px shrink-0 bg-[var(--pom-line)]" aria-hidden />
+        <span
+          className="h-3.5 w-px shrink-0 bg-[#1a1a1a] shadow-[1px_0_0_rgba(255,255,255,0.06)]"
+          aria-hidden
+        />
 
         {backendWarning && (
           <div
-            className="shrink-0 whitespace-nowrap rounded-[3px] border border-[var(--pom-danger)]/45 bg-[var(--pom-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--pom-danger-ink)]"
+            className="shrink-0 whitespace-nowrap rounded-[2px] border border-[var(--pom-danger)]/45 bg-[var(--pom-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--pom-danger-ink)]"
             title="exiftool이 설치되어 있지 않아 GPS 읽기/쓰기가 불가합니다"
           >
             exiftool 필요
@@ -116,7 +119,7 @@ export const MapToolbar = memo(function MapToolbar({
         )}
         {isWebglFallback && (
           <div
-            className="shrink-0 whitespace-nowrap rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-control)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--pom-muted)]"
+            className="shrink-0 whitespace-nowrap rounded-[2px] border border-[#1a1a1a] bg-[#363636] px-1.5 py-0.5 text-[10px] leading-none text-[var(--pom-muted)]"
             title="WebGL 불가 → DOM 타일 폴백"
           >
             DOM 타일
@@ -132,7 +135,7 @@ export const MapToolbar = memo(function MapToolbar({
           <div
             data-testid="pom-status-hint"
             title={statusHint}
-            className="max-w-full truncate text-[11.5px] leading-none text-[var(--pom-muted)] select-none"
+            className="max-w-full truncate text-[11px] leading-none text-[var(--pom-muted)] select-none"
           >
             {statusHint}
           </div>
@@ -152,7 +155,7 @@ export const MapToolbar = memo(function MapToolbar({
   );
 });
 
-/** Compact dark Lightroom horizontal zoom stepper (− / +) + Fit All control. */
+/** Compact beveled Lightroom Classic horizontal zoom stepper (− / +) + Fit All control. */
 export const MapControls = memo(function MapControls({
   onZoomIn,
   onZoomOut,
@@ -169,7 +172,7 @@ export const MapControls = memo(function MapControls({
       className="flex shrink-0 items-center gap-1.5"
     >
       <div
-        className="flex h-[24px] items-stretch overflow-hidden rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)]"
+        className="flex h-[22px] items-stretch overflow-hidden rounded-[3px] border border-[#191919] bg-[#3d3d3d] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
         role="group"
         aria-label="지도 확대·축소"
       >
@@ -180,11 +183,11 @@ export const MapControls = memo(function MapControls({
           disabled={!canZoomOut}
           aria-label="지도 축소"
           title="축소 (−)"
-          className="grid w-[26px] place-items-center text-[var(--pom-ink)] transition enabled:hover:bg-[var(--pom-control-hover)] enabled:hover:text-[var(--pom-ink-strong)] disabled:cursor-not-allowed disabled:opacity-35"
+          className="grid w-[25px] place-items-center bg-gradient-to-b from-[#474747] to-[#3a3a3a] text-[var(--pom-ink)] transition enabled:hover:from-[#545454] enabled:hover:to-[#454545] enabled:hover:text-[var(--pom-ink-strong)] disabled:cursor-not-allowed disabled:opacity-35"
         >
           <MinusIcon />
         </button>
-        <div className="w-px bg-[var(--pom-seam)]" />
+        <div className="w-px bg-[#1a1a1a]" />
         <button
           type="button"
           data-testid="pom-zoom-in"
@@ -192,7 +195,7 @@ export const MapControls = memo(function MapControls({
           disabled={!canZoomIn}
           aria-label="지도 확대"
           title="확대 (+)"
-          className="grid w-[26px] place-items-center text-[var(--pom-ink)] transition enabled:hover:bg-[var(--pom-control-hover)] enabled:hover:text-[var(--pom-ink-strong)] disabled:cursor-not-allowed disabled:opacity-35"
+          className="grid w-[25px] place-items-center bg-gradient-to-b from-[#474747] to-[#3a3a3a] text-[var(--pom-ink)] transition enabled:hover:from-[#545454] enabled:hover:to-[#454545] enabled:hover:text-[var(--pom-ink-strong)] disabled:cursor-not-allowed disabled:opacity-35"
         >
           <PlusIcon />
         </button>
@@ -209,7 +212,7 @@ export const MapControls = memo(function MapControls({
             ? `배치된 사진 ${placedCount}장 모두 보기 (F)`
             : "배치된 사진이 없습니다"
         }
-        className="inline-flex h-[24px] items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] px-2.5 text-[11.5px] font-medium leading-none text-[var(--pom-ink)] transition enabled:hover:border-[var(--pom-control-border-hover)] enabled:hover:bg-[var(--pom-control-hover)] enabled:hover:text-[var(--pom-ink-strong)] disabled:cursor-not-allowed disabled:opacity-40"
+        className="pom-lr-btn inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-[3px] px-2.5 text-[11px] font-medium leading-none"
       >
         <FitIcon active={hasPlaced} />
         <span>모두 보기</span>
@@ -244,8 +247,8 @@ export const MapAttribution = memo(function MapAttribution({
 function PlusIcon() {
   return (
     <svg
-      width="13"
-      height="13"
+      width="12"
+      height="12"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -261,8 +264,8 @@ function PlusIcon() {
 function MinusIcon() {
   return (
     <svg
-      width="13"
-      height="13"
+      width="12"
+      height="12"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -278,8 +281,8 @@ function MinusIcon() {
 function FitIcon({ active }: { active: boolean }) {
   return (
     <svg
-      width="12"
-      height="12"
+      width="11"
+      height="11"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"

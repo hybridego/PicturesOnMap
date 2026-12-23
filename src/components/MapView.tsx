@@ -5,7 +5,16 @@ import maplibregl, {
   type MapMouseEvent,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import type { BaseMapMode, GpsPoint, Photo } from "../lib/types";
+import type { BaseMapMode, FlyToRequest, GpsPoint, Photo } from "../lib/types";
+import {
+  clampMapPadding,
+  getSafeViewport,
+  MAPLIBRE_PHOTO_MIN_ZOOM,
+  MAPLIBRE_SEARCH_MIN_ZOOM,
+  MAPLIBRE_SINGLE_FIT_ZOOM,
+  planMapFlyTo,
+  type MapPadding,
+} from "../lib/mapNavigation";
 import { styleForBaseMap } from "../lib/mapStyles";
 import { breadcrumbCoords } from "../lib/timeAbsorb";
 import {
@@ -27,44 +36,20 @@ import {
 } from "../lib/placeDrag";
 import { mapCanvasLooksBlank } from "../lib/webgl";
 
-type FitPadding = { top: number; bottom: number; left: number; right: number };
-
-const DEFAULT_FIT_PADDING: FitPadding = {
-  top: 148,
-  bottom: 224,
-  left: 52,
-  right: 92,
-};
+type FitPadding = MapPadding;
 
 function clampMapLibrePadding(map: MlMap, raw?: FitPadding): FitPadding {
-  const pad = raw ?? DEFAULT_FIT_PADDING;
   const canvas = map.getCanvas();
   const w = canvas.clientWidth || map.getContainer().clientWidth || 0;
   const h = canvas.clientHeight || map.getContainer().clientHeight || 0;
-  const maxV = Math.max(0, h - 100);
-  const maxH = Math.max(0, w - 100);
-  let top = Math.max(0, pad.top);
-  let bottom = Math.max(0, pad.bottom);
-  if (top + bottom > maxV && top + bottom > 0) {
-    const scale = maxV / (top + bottom);
-    top = Math.floor(top * scale);
-    bottom = Math.floor(bottom * scale);
-  }
-  let left = Math.max(0, pad.left);
-  let right = Math.max(0, pad.right);
-  if (left + right > maxH && left + right > 0) {
-    const scale = maxH / (left + right);
-    left = Math.floor(left * scale);
-    right = Math.floor(right * scale);
-  }
-  return { top, bottom, left, right };
+  return clampMapPadding(w, h, raw);
 }
 
 type Props = {
   photos: Photo[];
   selectedIds: Set<string>;
   baseMap: BaseMapMode;
-  flyToRequest: { gps: GpsPoint; nonce: number } | null;
+  flyToRequest: FlyToRequest | null;
   fitRequest?: { points: GpsPoint[]; nonce: number } | null;
   zoomRequest?: { delta: 1 | -1; nonce: number } | null;
   onZoomBoundsChange?: (bounds: { canZoomIn: boolean; canZoomOut: boolean }) => void;
@@ -288,6 +273,9 @@ export function MapView({
 
     const emitZoomBounds = () => {
       const z = map.getZoom();
+      if (containerRef.current) {
+        containerRef.current.dataset.pomZoom = String(Math.round(z * 100) / 100);
+      }
       onZoomBoundsChangeRef.current?.({
         canZoomIn: z < map.getMaxZoom() - 1e-3,
         canZoomOut: z > map.getMinZoom() + 1e-3,
@@ -740,11 +728,60 @@ export function MapView({
     const map = mapRef.current;
     if (!map || !flyToRequest || fatalFiredRef.current) return;
     pendingZoomTargetRef.current = null;
+    map.stop();
+    const canvas = map.getCanvas();
+    const width = canvas.clientWidth || map.getContainer().clientWidth || 0;
+    const height = canvas.clientHeight || map.getContainer().clientHeight || 0;
+    const targetLngLat: [number, number] = [
+      flyToRequest.gps.lon,
+      flyToRequest.gps.lat,
+    ];
+    const targetScreenPt = map.project(targetLngLat);
+    const plan = planMapFlyTo({
+      mode: flyToRequest.mode,
+      currentZoom: map.getZoom(),
+      minZoom: map.getMinZoom(),
+      maxZoom: map.getMaxZoom(),
+      containerWidth: width,
+      containerHeight: height,
+      padding: fitPaddingRef.current,
+      targetScreenPt,
+      photoMinZoom: MAPLIBRE_PHOTO_MIN_ZOOM,
+      searchMinZoom: MAPLIBRE_SEARCH_MIN_ZOOM,
+    });
+
+    if (plan.kind === "none") return;
+
+    if (plan.kind === "nudge") {
+      const curCenterPt = map.project(map.getCenter());
+      const nextCenter = map.unproject([
+        curCenterPt.x + plan.panDeltaX,
+        curCenterPt.y + plan.panDeltaY,
+      ]);
+      map.easeTo({
+        center: nextCenter,
+        essential: true,
+        duration: plan.durationMs,
+      });
+      return;
+    }
+
+    if (plan.kind === "pan") {
+      map.easeTo({
+        center: targetLngLat,
+        offset: [plan.safeCenterOffsetX, plan.safeCenterOffsetY],
+        essential: true,
+        duration: plan.durationMs,
+      });
+      return;
+    }
+
     map.flyTo({
-      center: [flyToRequest.gps.lon, flyToRequest.gps.lat],
-      zoom: Math.max(map.getZoom(), 15),
+      center: targetLngLat,
+      zoom: plan.zoom,
+      offset: [plan.safeCenterOffsetX, plan.safeCenterOffsetY],
       essential: true,
-      duration: 500,
+      duration: plan.durationMs,
     });
   }, [flyToRequest]);
 
@@ -761,11 +798,16 @@ export function MapView({
     pendingZoomTargetRef.current = null;
     if (fitRequest.points.length === 1) {
       const pt = fitRequest.points[0];
+      const canvas = map.getCanvas();
+      const width = canvas.clientWidth || map.getContainer().clientWidth || 0;
+      const height = canvas.clientHeight || map.getContainer().clientHeight || 0;
+      const safe = getSafeViewport(width, height, fitPaddingRef.current);
       map.flyTo({
         center: [pt.lon, pt.lat],
-        zoom: 15,
+        zoom: MAPLIBRE_SINGLE_FIT_ZOOM,
+        offset: [safe.centerX - width / 2, safe.centerY - height / 2],
         essential: true,
-        duration: 900,
+        duration: 750,
       });
     } else {
       const bounds = new maplibregl.LngLatBounds();

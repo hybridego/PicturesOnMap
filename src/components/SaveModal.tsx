@@ -19,8 +19,8 @@ export function SaveModal({ progress, onClose }: Props) {
       labelledBy="save-modal-title"
       onDismiss={progress.running ? undefined : onClose}
     >
-      <div className="pom-pop-in w-full max-w-md overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-surface-elev)] text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)]">
-        <div className="border-b border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-3">
+      <div className="pom-pop-in w-full max-w-md overflow-hidden rounded-[4px] border border-[#141414] bg-[var(--pom-surface)] text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)] ring-1 ring-inset ring-white/8">
+        <div className="pom-lr-bar border-b border-[var(--pom-seam)] px-4 py-3">
           <div className="flex items-center justify-between gap-2">
             <h3
               id="save-modal-title"
@@ -63,7 +63,7 @@ export function SaveModal({ progress, onClose }: Props) {
             </p>
           )}
           {failures.length > 0 && !progress.running && (
-            <ul className="pom-scroll mt-3.5 max-h-40 overflow-auto rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-bg)] p-2.5 text-xs">
+            <ul className="pom-scroll pom-lr-well mt-3.5 max-h-40 overflow-auto rounded-[3px] p-2.5 text-xs">
               {failures.map((f) => (
                 <li
                   key={f.path}
@@ -85,12 +85,12 @@ export function SaveModal({ progress, onClose }: Props) {
         </div>
 
         {!progress.running && (
-          <div className="flex justify-end border-t border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-2.5">
+          <div className="pom-lr-toolbar flex justify-end border-t border-[var(--pom-seam)] px-4 py-2.5">
             <button
               type="button"
               autoFocus
               onClick={onClose}
-              className="pom-primary h-[30px] px-4 text-xs"
+              className="pom-primary h-[27px] border border-[#0f488f] px-4 text-xs"
             >
               닫기
             </button>

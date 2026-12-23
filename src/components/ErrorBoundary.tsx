@@ -44,8 +44,8 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
     return (
       <div className="grid h-full w-full place-items-center bg-[var(--pom-bg)] p-6 text-[var(--pom-ink)]">
-        <div className="w-full max-w-md overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-surface-elev)] shadow-[var(--pom-shadow-lg)]">
-          <div className="flex items-center gap-2.5 border-b border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-3">
+        <div className="w-full max-w-md overflow-hidden rounded-[4px] border border-[#141414] bg-[var(--pom-surface)] shadow-[var(--pom-shadow-lg)] ring-1 ring-inset ring-white/8">
+          <div className="pom-lr-bar flex items-center gap-2.5 border-b border-[var(--pom-seam)] px-4 py-3">
             <span className="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] bg-[var(--pom-danger-soft)] text-xs font-bold text-[var(--pom-danger-ink)]">
               !
             </span>
@@ -62,11 +62,11 @@ export class ErrorBoundary extends React.Component<Props, State> {
               {message}
             </pre>
           </div>
-          <div className="flex justify-end border-t border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-2.5">
+          <div className="pom-lr-toolbar flex justify-end border-t border-[var(--pom-seam)] px-4 py-2.5">
             <button
               type="button"
               onClick={this.handleReset}
-              className="pom-primary h-[30px] px-4 text-xs"
+              className="pom-primary h-[27px] border border-[#0f488f] px-4 text-xs"
             >
               다시 시도
             </button>

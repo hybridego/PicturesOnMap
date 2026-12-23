@@ -92,9 +92,9 @@ export function QuickView({
           : undefined
       }
     >
-      <div className="pom-pop-in flex max-h-[86vh] max-w-[min(960px,92vw)] flex-col overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-seam)] text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)]">
+      <div className="pom-pop-in flex max-h-[86vh] max-w-[min(960px,92vw)] flex-col overflow-hidden rounded-[4px] border border-[#141414] bg-[var(--pom-seam)] text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)] ring-1 ring-inset ring-white/10">
         {/* Compact Lightroom Loupe metadata header strip */}
-        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[var(--pom-seam)] bg-[var(--pom-surface)] px-3.5 py-2">
+        <div className="pom-lr-bar flex shrink-0 items-center justify-between gap-4 border-b border-[var(--pom-seam)] px-3.5 py-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="truncate text-[13px] font-semibold text-[var(--pom-ink-strong)]">
               {photo.name}
@@ -138,7 +138,7 @@ export function QuickView({
 
           <div className="flex shrink-0 items-center gap-2">
             {canStep && (
-              <div className="flex items-center gap-1 rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-bg)] px-1 py-0.5">
+              <div className="pom-lr-well flex items-center gap-1 rounded-[3px] px-1 py-0.5">
                 <button
                   type="button"
                   onClick={onPrev}

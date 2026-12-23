@@ -287,3 +287,39 @@ test("filmstrip virtualizes >60 photos and auto-scrolls to reveal offscreen pin 
   await expect(thumb95).toHaveCount(1);
   await expect(thumb95).toHaveAttribute("data-selected", "true");
 });
+
+test("Lightroom right Metadata inspector edits GPS & direction and toggles via F8 / edge tab", async ({
+  page,
+}) => {
+  await setup(page);
+
+  const panel = page.getByTestId("pom-metadata-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("demo-1.jpg");
+
+  // Direct GPS input places photo and draws a pin
+  const gpsInput = page.getByTestId("pom-meta-gps");
+  await gpsInput.fill("37.5665, 126.9780");
+  await gpsInput.press("Enter");
+  await expect(pins(page)).toHaveCount(1);
+  await expect(gpsInput).toHaveValue("37.56650, 126.97800");
+
+  // Direct direction input draws direction wedge and shows cardinal
+  const dirInput = page.getByTestId("pom-meta-direction");
+  await dirInput.fill("135");
+  await dirInput.press("Enter");
+  await expect(page.locator(".pom-wedge")).toHaveCount(1);
+  await expect(panel).toContainText("SE");
+
+  // Collapse via right-edge tab, reopen via F8 shortcut
+  await page.getByTestId("pom-right-edge-tab").click();
+  await expect(panel).toBeHidden();
+  await page.keyboard.press("F8");
+  await expect(panel).toBeVisible();
+
+  // Multi-select highlights primary ("most selected") vs secondary silver matte
+  await thumb(page, 1).click({ modifiers: [MOD] });
+  await expect(panel).toContainText("2장 선택됨");
+  await expect(thumb(page, 1)).toHaveAttribute("data-primary-selected", "true");
+  await expect(thumb(page, 0)).toHaveAttribute("data-primary-selected", "false");
+});

@@ -772,12 +772,17 @@ export const Filmstrip = memo(function Filmstrip({
   ]);
 
   const hasAnySelection = selectedIds.size > 0;
+  const primarySelectedId = useMemo(() => {
+    let last: string | null = null;
+    for (const id of selectedIds) last = id;
+    return last;
+  }, [selectedIds]);
 
   return (
     <div
       ref={dockRef}
       data-testid="pom-filmstrip-dock"
-      className="pointer-events-auto relative z-20 w-full shrink-0 select-none border-t border-[var(--pom-seam)] bg-[var(--pom-tray)]"
+      className="pointer-events-auto relative z-20 w-full shrink-0 select-none border-t border-[var(--pom-seam)] bg-[var(--pom-well)]"
     >
       {/* Top horizontal resize splitter bar (Lightroom divider) */}
       <div
@@ -795,26 +800,26 @@ export const Filmstrip = memo(function Filmstrip({
         onDoubleClick={handleResizeDoubleClick}
         onKeyDown={handleResizeKeyDown}
         className={`group/resize flex h-[8px] w-full cursor-ns-resize touch-none select-none items-center justify-center border-b border-[var(--pom-seam)] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--pom-accent)] ${
-          isResizing ? "bg-[#2a2a30]" : "bg-[#202023] hover:bg-[#28282d]"
+          isResizing ? "bg-[#343434]" : "bg-[#262626] hover:bg-[#303030]"
         }`}
       >
         <span
           aria-hidden
           className={`pointer-events-none h-[2px] rounded-full transition-all duration-150 ${
             isResizing
-              ? "w-12 bg-[var(--pom-accent)]"
-              : "w-9 bg-[#52525a] group-hover/resize:w-12 group-hover/resize:bg-[var(--pom-accent)] group-focus-visible/resize:w-12 group-focus-visible/resize:bg-[var(--pom-accent)]"
+              ? "w-12 bg-[#b8b8b8]"
+              : "w-9 bg-[#595959] group-hover/resize:w-12 group-hover/resize:bg-[#a8a8a8] group-focus-visible/resize:w-12 group-focus-visible/resize:bg-[var(--pom-accent)]"
           }`}
         />
       </div>
 
-      {/* Sleek 28px Lightroom Classic Filmstrip Info Bar */}
-      <div className="flex h-[28px] items-center justify-between gap-2 border-b border-[var(--pom-seam)] bg-[#252527] px-3 shadow-[inset_0_1px_0_var(--pom-line-subtle)]">
-        <div className="flex min-w-0 items-center gap-2 text-[11.5px] text-[var(--pom-muted)]">
-          <span className="hidden whitespace-nowrap font-medium text-[var(--pom-muted)] sm:inline">
+      {/* Authentic 28px Adobe Lightroom Classic Filmstrip Header Bar */}
+      <div className="pom-lr-bar flex h-[28px] items-center justify-between gap-2 border-b border-[var(--pom-seam)] px-3">
+        <div className="flex min-w-0 items-center gap-2 text-[11px] text-[var(--pom-muted)]">
+          <span className="hidden whitespace-nowrap font-semibold text-[var(--pom-ink)] sm:inline">
             필름스트립
           </span>
-          <span className="shrink-0 rounded-[3px] border border-[var(--pom-line)]/70 bg-[#1a1a1d] px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums text-[var(--pom-ink)]">
+          <span className="pom-lr-well shrink-0 rounded-[2px] px-1.5 py-0.5 text-[10.5px] font-medium leading-none tabular-nums text-[var(--pom-ink)]">
             {photos.length}
             {isFiltered ? ` / ${totalCount}` : ""}장
           </span>
@@ -824,12 +829,12 @@ export const Filmstrip = memo(function Filmstrip({
               data-testid="pom-clear-selection"
               title="선택 해제 (⌘D)"
               onClick={() => onClearSelection?.()}
-              className="group/clear inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[3px] border border-[var(--pom-accent)]/35 bg-[var(--pom-accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-[var(--pom-link)] transition hover:border-[var(--pom-accent)]/65 hover:bg-[var(--pom-accent)]/28 hover:text-white active:bg-[var(--pom-accent)]/35"
+              className="group/clear inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[2px] border border-[#181818] bg-[#4f4f4f] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums text-[#f2f2f2] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition hover:bg-[#5e5e5e] hover:text-white active:bg-[#3a3a3a]"
             >
               <span>선택 {selectedIds.size}</span>
               <span
                 aria-hidden
-                className="inline-flex items-center text-[var(--pom-link)]/80 transition group-hover/clear:text-white"
+                className="inline-flex items-center text-[#d4d4d4] transition group-hover/clear:text-white"
               >
                 <CloseIcon size={9} />
               </span>
@@ -841,7 +846,7 @@ export const Filmstrip = memo(function Filmstrip({
               data-testid="pom-clear-all"
               onClick={onClearAll}
               title="불러온 사진 목록 비우기 (원본 파일은 삭제되지 않음)"
-              className="hidden h-[20px] shrink-0 items-center rounded-[3px] border border-[var(--pom-line)]/80 bg-[var(--pom-well)] px-1.5 text-[10.5px] leading-none text-[var(--pom-muted)] transition hover:border-[var(--pom-control-border-hover)] hover:bg-[var(--pom-control)] hover:text-[var(--pom-ink)] sm:inline-flex"
+              className="pom-lr-btn hidden h-[20px] shrink-0 items-center rounded-[2px] px-1.5 text-[10px] leading-none sm:inline-flex"
             >
               비우기
             </button>
@@ -849,9 +854,9 @@ export const Filmstrip = memo(function Filmstrip({
 
           {/* Lightroom single-photo metadata readout */}
           {activeSinglePhoto && (
-            <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden border-l border-[var(--pom-line)] pl-2 text-[11px] md:inline-flex">
+            <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden border-l border-[#1c1c1c] pl-2 text-[11px] shadow-[-1px_0_0_rgba(255,255,255,0.06)] md:inline-flex">
               <span
-                className="max-w-[160px] truncate font-medium text-[var(--pom-ink)] lg:max-w-[240px]"
+                className="max-w-[160px] truncate font-medium text-[var(--pom-ink-strong)] lg:max-w-[230px]"
                 title={activeSinglePhoto.name}
               >
                 {activeSinglePhoto.name}
@@ -869,7 +874,7 @@ export const Filmstrip = memo(function Filmstrip({
                     data-testid="pom-filmstrip-gps"
                     onClick={() => onCopyGps(activeSinglePhoto.id)}
                     title="클릭해 GPS 좌표 복사 (⌘⇧C)"
-                    className="rounded-[3px] px-1 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-[var(--pom-map-accent-bright)] transition hover:bg-[var(--pom-control)]"
+                    className="rounded-[2px] px-1 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-[var(--pom-map-accent-bright)] transition hover:bg-[var(--pom-control)]"
                   >
                     {activeSinglePhoto.gps.lat.toFixed(5)},{" "}
                     {activeSinglePhoto.gps.lon.toFixed(5)}
@@ -889,7 +894,7 @@ export const Filmstrip = memo(function Filmstrip({
 
         <div className="flex shrink-0 items-center gap-1.5">
           {onSearchQueryChange && (
-            <div className="flex h-[22px] w-[clamp(100px,12vw,164px)] items-center gap-1 rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-bg)] px-1.5 focus-within:border-[var(--pom-accent)] focus-within:ring-1 focus-within:ring-[var(--pom-accent)]">
+            <div className="pom-lr-well flex h-[21px] w-[clamp(100px,12vw,160px)] items-center gap-1 rounded-[2px] px-1.5 focus-within:border-[var(--pom-accent)] focus-within:ring-1 focus-within:ring-[var(--pom-accent)]">
               <input
                 type="text"
                 data-testid="pom-filmstrip-search"
@@ -908,7 +913,7 @@ export const Filmstrip = memo(function Filmstrip({
                   }
                 }}
                 placeholder="파일명 필터"
-                className="min-w-0 flex-1 bg-transparent text-[11.5px] leading-none text-[var(--pom-ink)] outline-none placeholder:text-[var(--pom-subtle)]"
+                className="min-w-0 flex-1 bg-transparent text-[11px] leading-none text-[var(--pom-ink)] outline-none placeholder:text-[var(--pom-subtle)]"
               />
               {searchQuery.length > 0 && (
                 <button
@@ -923,14 +928,14 @@ export const Filmstrip = memo(function Filmstrip({
             </div>
           )}
           {onSortChange && (
-            <div className="flex h-[22px] items-center rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-bg)] p-[1px] text-[11px] text-[var(--pom-muted)]">
+            <div className="pom-lr-well flex h-[21px] items-center rounded-[2px] p-[1px] text-[10.5px] text-[var(--pom-muted)]">
               <button
                 type="button"
                 aria-pressed={sort === "taken"}
                 onClick={() => onSortChange("taken")}
-                className={`h-full whitespace-nowrap rounded-[2px] px-2 leading-none transition ${
+                className={`h-full whitespace-nowrap rounded-[1px] px-2 leading-none transition ${
                   sort === "taken"
-                    ? "bg-[var(--pom-control-active)] font-medium text-[var(--pom-ink-strong)]"
+                    ? "bg-gradient-to-b from-[#555555] to-[#474747] font-semibold text-[var(--pom-ink-strong)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
                     : "hover:text-[var(--pom-ink)]"
                 }`}
               >
@@ -940,9 +945,9 @@ export const Filmstrip = memo(function Filmstrip({
                 type="button"
                 aria-pressed={sort === "name"}
                 onClick={() => onSortChange("name")}
-                className={`h-full whitespace-nowrap rounded-[2px] px-2 leading-none transition ${
+                className={`h-full whitespace-nowrap rounded-[1px] px-2 leading-none transition ${
                   sort === "name"
-                    ? "bg-[var(--pom-control-active)] font-medium text-[var(--pom-ink-strong)]"
+                    ? "bg-gradient-to-b from-[#555555] to-[#474747] font-semibold text-[var(--pom-ink-strong)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
                     : "hover:text-[var(--pom-ink)]"
                 }`}
               >
@@ -953,7 +958,7 @@ export const Filmstrip = memo(function Filmstrip({
           <div
             role="group"
             aria-label="필름스트립 필터"
-            className="flex h-[22px] items-center rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-bg)] p-[1px] text-[11px] text-[var(--pom-muted)]"
+            className="pom-lr-well flex h-[21px] items-center rounded-[2px] p-[1px] text-[10.5px] text-[var(--pom-muted)]"
           >
             {(
               [
@@ -986,11 +991,11 @@ export const Filmstrip = memo(function Filmstrip({
                   aria-pressed={active}
                   title={tip}
                   onClick={() => onFilterModeChange(mode)}
-                  className={`inline-flex h-full items-center gap-1 whitespace-nowrap rounded-[2px] px-2 leading-none transition ${
+                  className={`inline-flex h-full items-center gap-1 whitespace-nowrap rounded-[1px] px-2 leading-none transition ${
                     isAmber
-                      ? "bg-[var(--pom-map-accent)]/20 font-medium text-[var(--pom-map-accent-bright)]"
+                      ? "bg-[#3f3422] font-semibold text-[var(--pom-map-accent-bright)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                       : active
-                        ? "bg-[var(--pom-control-active)] font-medium text-[var(--pom-ink-strong)]"
+                        ? "bg-gradient-to-b from-[#555555] to-[#474747] font-semibold text-[var(--pom-ink-strong)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
                         : "hover:text-[var(--pom-ink)]"
                   }`}
                 >
@@ -1013,12 +1018,12 @@ export const Filmstrip = memo(function Filmstrip({
         </div>
       </div>
 
-      {/* Filmstrip dark tray body */}
+      {/* Filmstrip darkroom recessed tray body */}
       {photos.length === 0 ? (
         <div
           style={{ height: effectiveThumbHeight + 8 }}
-          className={`mx-2.5 my-1.5 flex flex-col items-center justify-center rounded-[4px] border border-dashed border-[var(--pom-line)]/75 bg-[var(--pom-bg)] text-[var(--pom-subtle)] ${
-            isCompact ? "gap-0.5 text-[11.5px]" : "gap-1 text-xs"
+          className={`mx-2.5 my-1.5 flex flex-col items-center justify-center rounded-[2px] border border-dashed border-[#3c3c3c] bg-[var(--pom-bg)] text-[var(--pom-subtle)] ${
+            isCompact ? "gap-0.5 text-[11px]" : "gap-1 text-xs"
           }`}
         >
           {isFiltered && totalCount > 0 ? (
@@ -1040,7 +1045,7 @@ export const Filmstrip = memo(function Filmstrip({
                     onFilterModeChange("all");
                     onSearchQueryChange?.("");
                   }}
-                  className="rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-control)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--pom-ink)] transition hover:bg-[var(--pom-control-hover)]"
+                  className="pom-lr-btn rounded-[2px] px-2 py-0.5 text-[10.5px] font-medium"
                 >
                   필터 초기화
                 </button>
@@ -1060,7 +1065,7 @@ export const Filmstrip = memo(function Filmstrip({
               onClearSelection?.();
             }
           }}
-          className={`pom-filmstrip flex items-center overflow-x-auto bg-[var(--pom-tray)] px-2 py-1.5 ${
+          className={`pom-filmstrip pom-lr-film-tray flex items-center overflow-x-auto px-2 py-1.5 ${
             isCompact ? "gap-0.5" : "gap-1"
           }`}
         >
@@ -1070,23 +1075,27 @@ export const Filmstrip = memo(function Filmstrip({
               style={{ width: leftSpacerWidth, height: 1, flexShrink: 0 }}
             />
           )}
-          {visibleSlice.map((photo, localIdx) => (
-            <FilmstripItem
-              key={photo.id}
-              photo={photo}
-              selected={selectedIds.has(photo.id)}
-              deferred={startIdx + localIdx >= 16}
-              thumbWidth={thumbWidth}
-              thumbHeight={effectiveThumbHeight}
-              onPointerDown={handleThumbPointerDown}
-              onMouseDown={handleThumbMouseDown}
-              onPointerUp={handleThumbPointerUp}
-              onClick={handleThumbClick}
-              onContextMenu={handleThumbContextMenu}
-              onClearOne={handleClearOne}
-              onFlyOne={handleFlyOne}
-            />
-          ))}
+          {visibleSlice.map((photo, localIdx) => {
+            const selected = selectedIds.has(photo.id);
+            return (
+              <FilmstripItem
+                key={photo.id}
+                photo={photo}
+                selected={selected}
+                primarySelected={selected && photo.id === primarySelectedId}
+                deferred={startIdx + localIdx >= 16}
+                thumbWidth={thumbWidth}
+                thumbHeight={effectiveThumbHeight}
+                onPointerDown={handleThumbPointerDown}
+                onMouseDown={handleThumbMouseDown}
+                onPointerUp={handleThumbPointerUp}
+                onClick={handleThumbClick}
+                onContextMenu={handleThumbContextMenu}
+                onClearOne={handleClearOne}
+                onFlyOne={handleFlyOne}
+              />
+            );
+          })}
           {rightSpacerWidth > 0 && (
             <div
               aria-hidden
@@ -1113,6 +1122,7 @@ export const Filmstrip = memo(function Filmstrip({
 type ItemProps = {
   photo: Photo;
   selected: boolean;
+  primarySelected: boolean;
   deferred: boolean;
   thumbWidth: number;
   thumbHeight: number;
@@ -1131,6 +1141,7 @@ type ItemProps = {
 const FilmstripItem = memo(function FilmstripItem({
   photo,
   selected,
+  primarySelected,
   deferred,
   thumbWidth,
   thumbHeight,
@@ -1162,11 +1173,12 @@ const FilmstripItem = memo(function FilmstripItem({
       onContextMenu={(e) => onContextMenu(photo, e)}
     >
       <div className="pom-film-cell relative transition-opacity duration-150">
-        {/* Classic Lightroom Classic slide matte cell with unmistakable Adobe Blue selection */}
+        {/* Authentic Adobe Lightroom Classic neutral silver-gray slide mount cell */}
         <button
           type="button"
           data-testid="film-thumb"
           data-selected={selected ? "true" : "false"}
+          data-primary-selected={primarySelected ? "true" : "false"}
           aria-pressed={selected}
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
@@ -1175,47 +1187,45 @@ const FilmstripItem = memo(function FilmstripItem({
           onPointerUp={onPointerUp}
           onClick={(e) => onClick(photo, e)}
           style={{ width: thumbWidth, height: thumbHeight }}
-          className={`pom-film-thumb box-border block overflow-hidden rounded-[4px] transition-[background-color,border-color,box-shadow] touch-none select-none ${
-            compact ? "p-[2px]" : "p-[3px]"
+          className={`pom-film-thumb box-border block overflow-hidden rounded-[2px] transition-[background-color,border-color,box-shadow] touch-none select-none ${
+            compact ? "p-[3px]" : "p-[4px]"
           } ${
-            selected
-              ? "border-2 border-[#4ea1ff] bg-[#2680eb] shadow-[0_0_0_2px_rgba(55,142,240,0.45),0_4px_14px_rgba(38,128,235,0.45)]"
-              : "border border-[#3a3a40] bg-[#2a2a2e] hover:border-[#606069] hover:bg-[#333338]"
+            primarySelected
+              ? "border border-[#141414] bg-[var(--pom-slide-sel-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_2px_6px_rgba(0,0,0,0.55)]"
+              : selected
+                ? "border border-[#141414] bg-[var(--pom-slide-sel-secondary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_1px_4px_rgba(0,0,0,0.45)]"
+                : "border border-[#161616] bg-[var(--pom-slide-bg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.09)] hover:bg-[var(--pom-slide-hover)]"
           }`}
           title={`${photo.name} · ${status}`}
           aria-label={`${photo.name} · ${status}`}
         >
-          <div
-            className={`h-full w-full overflow-hidden rounded-[2px] bg-[#161618] ${
-              selected ? "ring-1 ring-white/85" : ""
-            }`}
-          >
+          <div className="h-full w-full overflow-hidden rounded-[1px] border border-[#161616] bg-[#161616]">
             <FilmstripThumb photo={photo} compact={compact} deferred={deferred} />
           </div>
         </button>
 
-        {/* Top-right selection checkmark badge (clear of top-left status & bottom-right actions) */}
+        {/* Top-right Lightroom corner selection checkmark badge */}
         {selected && (
           <span
             data-pom-badge="selected"
             aria-hidden
-            className={`pointer-events-none absolute grid place-items-center rounded-full bg-[#2680eb] text-white shadow-[0_1px_4px_rgba(0,0,0,0.65)] ${
+            className={`pointer-events-none absolute grid place-items-center rounded-[2px] border border-white/40 bg-[#1a1a1a]/90 text-[#f5f5f5] shadow-[0_1px_3px_rgba(0,0,0,0.65)] ${
               compact
-                ? "right-1 top-1 h-[14px] w-[14px] ring-1 ring-white/95"
-                : "right-1.5 top-1.5 h-[18px] w-[18px] ring-[1.5px] ring-white/95"
+                ? "right-[5px] top-[5px] h-[13px] w-[13px]"
+                : "right-[6px] top-[6px] h-[16px] w-[16px]"
             }`}
           >
-            <CheckIcon size={compact ? 9 : 11} />
+            <CheckIcon size={compact ? 8 : 10} />
           </span>
         )}
 
         {!placed && !photo.dirty && (
           <span
             data-pom-badge="unplaced"
-            className={`pointer-events-none absolute rounded-[2px] border border-white/12 bg-[#141416]/82 font-medium tracking-tight text-[#d4d4d8] ${
+            className={`pointer-events-none absolute rounded-[2px] border border-white/15 bg-[#161616]/85 font-medium tracking-tight text-[#d4d4d4] ${
               compact
-                ? "left-1 top-1 px-1 py-[1px] text-[8.5px] leading-tight"
-                : "left-1.5 top-1.5 px-1 py-[1px] text-[9.5px] leading-tight"
+                ? "left-[5px] top-[5px] px-1 py-[1px] text-[8.5px] leading-tight"
+                : "left-[6px] top-[6px] px-1 py-[1px] text-[9.5px] leading-tight"
             }`}
           >
             미배치
@@ -1226,8 +1236,8 @@ const FilmstripItem = memo(function FilmstripItem({
             data-pom-badge="unsaved"
             className={`pointer-events-none absolute rounded-[2px] bg-[var(--pom-map-accent)] font-bold tracking-tight text-[var(--pom-map-accent-ink)] shadow-xs ${
               compact
-                ? "left-1 top-1 px-1 py-[1px] text-[8.5px] leading-tight"
-                : "left-1.5 top-1.5 px-1.5 py-[1px] text-[9.5px] leading-tight"
+                ? "left-[5px] top-[5px] px-1 py-[1px] text-[8.5px] leading-tight"
+                : "left-[6px] top-[6px] px-1.5 py-[1px] text-[9.5px] leading-tight"
             }`}
             title={status}
           >
@@ -1236,20 +1246,22 @@ const FilmstripItem = memo(function FilmstripItem({
         )}
         {placed && !photo.dirty && (
           <span
-            className={`pointer-events-none absolute rounded-full bg-[var(--pom-success)] ring-1 ring-black/75 ${
+            className={`pointer-events-none absolute grid place-items-center rounded-[2px] bg-[#161616]/82 text-[var(--pom-success)] ${
               compact
-                ? "left-1.5 top-1.5 h-1.5 w-1.5"
-                : "left-2 top-2 h-2 w-2"
+                ? "left-[5px] top-[5px] h-[14px] w-[14px]"
+                : "left-[6px] top-[6px] h-[16px] w-[16px]"
             }`}
             title="배치됨 (저장 완료)"
             aria-hidden
-          />
+          >
+            <TinyPin size={compact ? 9 : 10} />
+          </span>
         )}
 
         {placed && (
           <div
             className={`absolute flex transition-opacity duration-150 ${
-              compact ? "bottom-1 right-1 gap-0.5" : "bottom-1.5 right-1.5 gap-1"
+              compact ? "bottom-[5px] right-[5px] gap-0.5" : "bottom-[6px] right-[6px] gap-1"
             } ${
               selected
                 ? "pointer-events-auto opacity-100"
@@ -1258,8 +1270,8 @@ const FilmstripItem = memo(function FilmstripItem({
           >
             <button
               type="button"
-              className={`grid place-items-center rounded-[3px] border border-white/15 bg-[#1a1a1d]/90 text-[#f28b82] shadow-sm transition hover:border-[var(--pom-danger)] hover:bg-[var(--pom-danger)] hover:text-white ${
-                compact ? "h-5 w-5" : "h-[22px] w-[22px]"
+              className={`grid place-items-center rounded-[2px] border border-white/18 bg-[#1a1a1a]/92 text-[var(--pom-danger-ink)] shadow-sm transition hover:border-[var(--pom-danger)] hover:bg-[var(--pom-danger)] hover:text-white ${
+                compact ? "h-[18px] w-[18px]" : "h-[20px] w-[20px]"
               }`}
               title="위치 지우기 (Delete)"
               aria-label="위치 지우기"
@@ -1272,8 +1284,8 @@ const FilmstripItem = memo(function FilmstripItem({
             </button>
             <button
               type="button"
-              className={`grid place-items-center rounded-[3px] border border-white/15 bg-[#1a1a1d]/90 text-[var(--pom-map-accent-bright)] shadow-sm transition hover:border-[var(--pom-map-accent)] hover:bg-[var(--pom-map-accent)] hover:text-[var(--pom-map-accent-ink)] ${
-                compact ? "h-5 w-5" : "h-[22px] w-[22px]"
+              className={`grid place-items-center rounded-[2px] border border-white/18 bg-[#1a1a1a]/92 text-[var(--pom-map-accent-bright)] shadow-sm transition hover:border-[var(--pom-map-accent)] hover:bg-[var(--pom-map-accent)] hover:text-[var(--pom-map-accent-ink)] ${
+                compact ? "h-[18px] w-[18px]" : "h-[20px] w-[20px]"
               }`}
               title="이 위치로 이동"
               aria-label="이 위치로 이동"
@@ -1309,9 +1321,9 @@ function FilmstripThumb({
 
   if (!photo.thumbUrl || imgError) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center bg-[#1f1f22] px-1 text-center select-none">
+      <div className="flex h-full w-full flex-col items-center justify-center bg-[#222222] px-1 text-center select-none">
         <span
-          className={`rounded-[2px] bg-[#343438] font-bold tracking-wider text-[var(--pom-muted)] ${
+          className={`rounded-[2px] bg-[#363636] font-bold tracking-wider text-[var(--pom-muted)] ${
             compact ? "px-1 py-0 text-[8.5px]" : "px-1.5 py-0.5 text-[9.5px]"
           }`}
         >

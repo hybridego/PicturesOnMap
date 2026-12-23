@@ -13,12 +13,13 @@ concurrency:
 jobs:
   build:
     name: Build (${{ matrix.name }})
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: macOS Universal
-            platform: macos-latest
+            platform: macos-15
             args: --target universal-apple-darwin --bundles dmg
             artifact_path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           - name: Linux x64
@@ -45,7 +46,7 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ startsWith(matrix.platform, 'macos-') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@v2

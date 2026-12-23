@@ -89,6 +89,14 @@ test("AddressSearch parses decimal, DMS, and map URL without calling Nominatim",
   await expect(listbox).toContainText("35.10000, 129.10000");
   await input.fill("https://www.openstreetmap.org/?mlat=37.5&mlon=127.2#map=12/37/127");
   await expect(listbox).toContainText("37.50000, 127.20000");
+  // Negative-zero degree DMS (Southern/Western hemisphere near equator/prime meridian)
+  await input.fill(`-0° 30' 0", -78° 30' 0"`);
+  await expect(listbox).toContainText("-0.50000, -78.50000");
+  // Google Maps + encoded space / explicit plus sign and RFC 5870 geo: URI
+  await input.fill("https://maps.google.com/?q=37.5665,+126.9780");
+  await expect(listbox).toContainText("37.56650, 126.97800");
+  await input.fill("geo:-34.60372,-58.38159");
+  await expect(listbox).toContainText("-34.60372, -58.38159");
 
   await page.waitForTimeout(550);
   expect(nominatimCalls).toBe(0);
@@ -122,13 +130,20 @@ test("filmstrip filters (전체/미배치/미저장) and filename filter work cl
   await expect(pins(page)).toHaveCount(1);
 
   await page.getByTestId("pom-filter-unplaced").click();
+  await expect(page.getByTestId("pom-filter-unplaced")).toContainText("2");
   await expect(page.getByTestId("film-thumb")).toHaveCount(2);
 
   await page.getByTestId("pom-filter-unsaved").click();
+  await expect(page.getByTestId("pom-filter-unsaved")).toContainText("1");
   await expect(page.getByTestId("film-thumb")).toHaveCount(1);
 
   await page.getByTestId("pom-filter-all").click();
   await expect(page.getByTestId("film-thumb")).toHaveCount(3);
+
+  // Clicking single-photo GPS readout in filmstrip info bar copies coordinates
+  await thumb(page, 0).click();
+  await page.getByTestId("pom-filmstrip-gps").click();
+  await expect(page.getByTestId("pom-toast")).toContainText("좌표 복사");
 
   const search = page.getByTestId("pom-filmstrip-search");
   await search.fill("demo-2");
@@ -167,12 +182,18 @@ test("map pin context menu clears direction, reverts to disk, opens pinned Quick
   await page.getByRole("menuitem", { name: "원래 위치로 되돌리기" }).click();
   await expect(pins(page)).toHaveCount(0);
 
-  // Right-click filmstrip thumb -> pinned QuickView & Esc closes
+  // Right-click filmstrip thumb -> pinned QuickView, step prev/next, & Esc closes
   await thumb(page, 0).click({ button: "right" });
   await page.getByRole("menuitem", { name: "크게 보기" }).click();
   const qv = page.getByRole("dialog", { name: "퀵뷰" });
   await expect(qv).toBeVisible();
   await expect(qv).toContainText("Esc로 닫기");
+  await expect(qv).toContainText("1 / 3");
+  await qv.getByRole("button", { name: "다음 사진" }).click();
+  await expect(qv).toContainText("2 / 3");
+  await expect(qv).toContainText("demo-2.jpg");
+  await qv.getByRole("button", { name: "이전 사진" }).click();
+  await expect(qv).toContainText("1 / 3");
   await page.keyboard.press("ControlOrMeta+d");
   await expect(qv).toBeVisible();
   await page.keyboard.press("Escape");

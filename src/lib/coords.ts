@@ -14,10 +14,17 @@ function isValidLatLon(lat: number, lon: number): boolean {
 }
 
 function fromLatLon(lat: number, lon: number): GpsPoint | null {
-  return isValidLatLon(lat, lon) ? { lat, lon } : null;
+  return isValidLatLon(lat, lon) ? { lat: lat || 0, lon: lon || 0 } : null;
 }
 
 function parseUrlCoords(s: string): GpsPoint | null {
+  // geo:37.5665,126.9780 (RFC 5870)
+  const geoMatch = s.match(
+    /^geo:([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)(?:[;?,]|$)/i,
+  );
+  if (geoMatch) {
+    return fromLatLon(Number(geoMatch[1]), Number(geoMatch[2]));
+  }
   // A place URL may include both a precise pin and a different map center.
   // Prefer the pin, including OpenStreetMap marker links and encoded URL pairs.
   try {
@@ -25,29 +32,31 @@ function parseUrlCoords(s: string): GpsPoint | null {
   } catch {
     // A malformed escape elsewhere in a shared link should not crash the input.
   }
-  const markerLat = s.match(/[?&]mlat=(-?\d+(?:\.\d+)?)(?:[&#]|$)/i);
-  const markerLon = s.match(/[?&]mlon=(-?\d+(?:\.\d+)?)(?:[&#]|$)/i);
+  const markerLat = s.match(/[?&]mlat=([+-]?\d+(?:\.\d+)?)(?:[&#]|$)/i);
+  const markerLon = s.match(/[?&]mlon=([+-]?\d+(?:\.\d+)?)(?:[&#]|$)/i);
   if (markerLat && markerLon) {
     return fromLatLon(Number(markerLat[1]), Number(markerLon[1]));
   }
   // Google Maps protobuf !3d37.5665!4d126.9780
-  const pbMatch = s.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
+  const pbMatch = s.match(/!3d([+-]?\d+(?:\.\d+)?)!4d([+-]?\d+(?:\.\d+)?)/);
   if (pbMatch) {
     return fromLatLon(Number(pbMatch[1]), Number(pbMatch[2]));
   }
   // Google Maps /@37.5665,126.9780,15z
-  const atMatch = s.match(/@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/);
+  const atMatch = s.match(/@([+-]?\d+(?:\.\d+)?),\s*([+-]?\d+(?:\.\d+)?)/);
   if (atMatch) {
     return fromLatLon(Number(atMatch[1]), Number(atMatch[2]));
   }
-  // Query params ?q=37.5665,126.9780 or &ll=... or &query=...
+  // Query params ?q=37.5665,126.9780, ?q=37.5665,+126.9780, ?q=loc:..., &ll=..., &query=...
   const qMatch = s.match(
-    /[?&](?:q|ll|query|center|mlat)=(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/i,
+    /[?&](?:q|ll|query|center|mlat)=(?:loc:)?([+-]?\d+(?:\.\d+)?)[,\s+]+([+-]?\d+(?:\.\d+)?)/i,
   );
   if (qMatch) {
     return fromLatLon(Number(qMatch[1]), Number(qMatch[2]));
   }
-  const osm = s.match(/#map=\d+(?:\.\d+)?\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)/i);
+  const osm = s.match(
+    /#map=\d+(?:\.\d+)?\/([+-]?\d+(?:\.\d+)?)\/([+-]?\d+(?:\.\d+)?)/i,
+  );
   return osm ? fromLatLon(Number(osm[1]), Number(osm[2])) : null;
 }
 
@@ -81,9 +90,17 @@ function parseDmsPart(part: string): ParsedAngle | null {
   ) {
     return null;
   }
-  const sign = hemi === "S" || hemi === "W" ? -1 : degRaw < 0 ? -1 : 1;
+  const isNegDeg = m[2].trim().startsWith("-");
+  const sign =
+    hemi === "S" || hemi === "W"
+      ? -1
+      : hemi === "N" || hemi === "E"
+        ? 1
+        : isNegDeg
+          ? -1
+          : 1;
   const mag = Math.abs(degRaw) + min / 60 + sec / 3600;
-  return { value: sign * mag, hemi };
+  return { value: sign * mag || 0, hemi };
 }
 
 function parseDmsPair(s: string): GpsPoint | null {
@@ -185,7 +202,11 @@ function parseDecimalPair(s: string): GpsPoint | null {
 export function parseCoordinateInput(raw: string): GpsPoint | null {
   const s = raw.trim();
   if (!s) return null;
-  if (/^https?:\/\//i.test(s) || /@[-+]?\d/.test(s) || /[?&](?:q|ll|query)=/i.test(s)) {
+  if (
+    /^(?:https?:\/\/|geo:)/i.test(s) ||
+    /@[-+]?\d/.test(s) ||
+    /[?&](?:q|ll|query|center|mlat)=/i.test(s)
+  ) {
     const fromUrl = parseUrlCoords(s);
     if (fromUrl) return fromUrl;
   }

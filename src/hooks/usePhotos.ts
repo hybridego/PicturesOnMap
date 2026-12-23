@@ -29,13 +29,20 @@ export function coordsEqual(
   return Math.abs(a.lat - b.lat) <= 1e-7 && Math.abs(a.lon - b.lon) <= 1e-7;
 }
 
+function normalizeGps(gps: GpsPoint): GpsPoint {
+  const lat = Math.max(-90, Math.min(90, gps.lat));
+  const lon = wrapLon(gps.lon);
+  return { lat: lat || 0, lon: lon || 0 };
+}
+
 export function directionsEqual(
   a: number | null | undefined,
   b: number | null | undefined,
 ): boolean {
   if (a == null && b == null) return true;
   if (a == null || b == null) return false;
-  return Math.abs(a - b) <= 0.01;
+  const diff = Math.abs(a - b) % 360;
+  return Math.min(diff, 360 - diff) <= 0.01;
 }
 
 export function computeDirty(p: {
@@ -172,6 +179,11 @@ export function usePhotos(sort: FilmstripSort = "taken") {
   /** Dirty place/move (has GPS) or dirty clear (no GPS but must write). */
   const dirtyCount = useMemo(
     () => photos.filter((p) => p.dirty).length,
+    [photos],
+  );
+
+  const unplacedCount = useMemo(
+    () => photos.filter((p) => !p.gps).length,
     [photos],
   );
 
@@ -433,7 +445,7 @@ export function usePhotos(sort: FilmstripSort = "taken") {
   const placeIdsAt = useCallback(
     (ids: string[], gps: GpsPoint) => {
       const targets = new Set(ids);
-      const point = { lat: gps.lat, lon: wrapLon(gps.lon) };
+      const point = normalizeGps(gps);
       return editPhotos((p) =>
         targets.has(p.id) ? { gps: point, direction: p.direction } : null,
       );
@@ -444,7 +456,9 @@ export function usePhotos(sort: FilmstripSort = "taken") {
   const applyGpsMap = useCallback(
     (updates: Record<string, GpsPoint>) =>
       editPhotos((p) =>
-        updates[p.id] ? { gps: updates[p.id], direction: p.direction } : null,
+        updates[p.id]
+          ? { gps: normalizeGps(updates[p.id]), direction: p.direction }
+          : null,
       ),
     [editPhotos],
   );
@@ -692,6 +706,7 @@ export function usePhotos(sort: FilmstripSort = "taken") {
     importError,
     setImportError,
     dirtyCount,
+    unplacedCount,
     saveProgress,
     setSaveProgress,
     gpsClipboard,

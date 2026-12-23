@@ -81,7 +81,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   return (
     <div
       ref={menuRef}
-      className="pom-pop-in fixed z-50 min-w-[196px] overflow-hidden rounded-[6px] border border-[#45454c] bg-[#28282c]/96 py-1 text-xs text-[#e4e4e7] shadow-2xl"
+      className="pom-pop-in fixed z-50 min-w-[200px] overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-surface-glass-strong)] py-1 text-xs text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)] backdrop-blur-sm"
       style={{ left: coords.left, top: coords.top }}
       role="menu"
       aria-label="사진 메뉴"
@@ -108,7 +108,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
       {items.map((item, idx) => (
         <div key={idx} className="px-1">
           {item.dividerBefore && (
-            <div className="mx-1.5 my-1 border-t border-[#3a3a3f]" />
+            <div className="mx-1.5 my-1 border-t border-[var(--pom-line)]" />
           )}
           <button
             type="button"
@@ -118,15 +118,15 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
               item.onClick();
               onClose();
             }}
-            className={`group flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-[12px] font-medium transition ${
+            className={`group flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-left text-[12px] font-medium transition focus-visible:outline-none ${
               item.danger
-                ? "text-[#f0756e] hover:bg-[#e5534b] hover:text-white"
-                : "text-[#e4e4e7] hover:bg-[#2680eb] hover:text-white"
+                ? "text-[var(--pom-danger-ink)] hover:bg-[var(--pom-danger)] hover:text-white focus-visible:bg-[var(--pom-danger)] focus-visible:text-white"
+                : "text-[var(--pom-ink)] hover:bg-[var(--pom-primary)] hover:text-white focus-visible:bg-[var(--pom-primary)] focus-visible:text-white"
             }`}
           >
             <span>{item.label}</span>
             {item.shortcut && (
-              <span className="ml-4 font-mono text-[10.5px] text-[#9c9ca4] group-hover:text-white/85">
+              <span className="ml-4 text-[11px] font-normal tracking-[0.02em] text-[var(--pom-subtle)] group-hover:text-white/85 group-focus-visible:text-white/85">
                 {item.shortcut}
               </span>
             )}

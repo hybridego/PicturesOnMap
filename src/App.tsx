@@ -16,6 +16,7 @@ import { QuickView } from "./components/QuickView";
 import { AbsorbDialog } from "./components/AbsorbDialog";
 import { PlaceDragGhost } from "./components/PlaceDragGhost";
 import { ShortcutHelpModal } from "./components/ShortcutHelpModal";
+import { CloseIcon } from "./components/Icons";
 import { usePhotos } from "./hooks/usePhotos";
 import { loadSettings, saveSettings } from "./lib/settings";
 import { computeClusterMoveUpdates } from "./lib/markerLayout";
@@ -993,6 +994,29 @@ export default function App() {
     return photosApi.selectedPhotos[photosApi.selectedPhotos.length - 1];
   }, [photosApi.selectedPhotos]);
 
+  const quickViewIndex = useMemo(() => {
+    if (!quickViewPhoto) return -1;
+    return photosApi.visiblePhotos.findIndex((p) => p.id === quickViewPhoto.id);
+  }, [photosApi.visiblePhotos, quickViewPhoto]);
+
+  const handleQuickViewStep = useCallback(
+    (delta: -1 | 1) => {
+      const list = apiRef.current.visiblePhotos;
+      if (list.length <= 1) return;
+      const curPhoto = apiRef.current.selectedPhotos.at(-1);
+      const curIdx = curPhoto ? list.findIndex((p) => p.id === curPhoto.id) : -1;
+      const nextIdx =
+        curIdx < 0
+          ? 0
+          : Math.max(0, Math.min(list.length - 1, curIdx + delta));
+      if (nextIdx === curIdx) return;
+      const target = list[nextIdx];
+      apiRef.current.selectPhoto(target.id, { additive: false });
+      requestReveal(target.id, "nearest");
+    },
+    [requestReveal],
+  );
+
   const statusHint = useMemo(() => {
     if (photosApi.importing) {
       if (photosApi.importProgress && photosApi.importProgress.total > 0) {
@@ -1227,10 +1251,11 @@ export default function App() {
           {activeToast && (
             <div
               role="status"
+              aria-live="polite"
               data-testid="pom-toast"
-              className={`pointer-events-auto pom-pop-in absolute right-3 top-3 z-30 flex max-w-sm items-center gap-2 rounded-[4px] border bg-[#242426]/95 px-3 py-2 text-xs font-medium shadow-[var(--pom-shadow)] backdrop-blur-sm ${
+              className={`pointer-events-auto pom-pop-in absolute right-3 top-3 z-30 flex max-w-sm items-center gap-2 rounded-[4px] border bg-[var(--pom-surface-glass)] px-3 py-2 text-xs font-medium shadow-[var(--pom-shadow)] backdrop-blur-sm ${
                 photosApi.importError
-                  ? "border-[var(--pom-danger)]/55 text-[#f28b82]"
+                  ? "border-[var(--pom-danger)]/55 text-[var(--pom-danger-ink)]"
                   : "border-[var(--pom-line)] text-[var(--pom-ink)]"
               }`}
             >
@@ -1243,13 +1268,22 @@ export default function App() {
                 aria-hidden
               />
               <span className="min-w-0 break-words">{activeToast}</span>
-              {photosApi.importError && (
+              {photosApi.importError ? (
                 <button
                   type="button"
-                  className="ml-1 shrink-0 rounded-[3px] px-1.5 py-0.5 text-[var(--pom-accent-strong)] transition hover:bg-[var(--pom-accent-soft)]"
+                  className="ml-1 shrink-0 rounded-[3px] px-1.5 py-0.5 text-[var(--pom-link)] transition hover:bg-[var(--pom-accent-soft)]"
                   onClick={() => photosApi.setImportError(null)}
                 >
                   닫기
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="알림 닫기"
+                  onClick={() => setToast(null)}
+                  className="ml-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-[3px] text-[var(--pom-subtle)] transition hover:bg-[var(--pom-control)] hover:text-[var(--pom-ink-strong)]"
+                >
+                  <CloseIcon size={9} />
                 </button>
               )}
             </div>
@@ -1294,6 +1328,7 @@ export default function App() {
           onRevealInFinder={isTauri() ? handleRevealInFinder : undefined}
           totalCount={photosApi.photos.length}
           dirtyCount={photosApi.dirtyCount}
+          unplacedCount={photosApi.unplacedCount}
           sort={settings.filmstripSort}
           onSortChange={handleSortChange}
           revealPhotoRequest={revealPhotoRequest}
@@ -1339,6 +1374,11 @@ export default function App() {
         key={quickViewPhoto?.id}
         photo={quickViewPhoto}
         open={quickViewOpen || quickViewPinned}
+        index={quickViewIndex >= 0 ? quickViewIndex : undefined}
+        total={photosApi.visiblePhotos.length}
+        onPrev={quickViewPinned ? () => handleQuickViewStep(-1) : undefined}
+        onNext={quickViewPinned ? () => handleQuickViewStep(1) : undefined}
+        onCopyGps={quickViewPinned ? handleCopyGps : undefined}
         onClose={
           quickViewPinned ? () => setQuickViewPinned(false) : undefined
         }
@@ -1363,7 +1403,7 @@ export default function App() {
 
       {isDraggingOver && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] transition-opacity">
-          <div className="pom-pop-in flex flex-col items-center rounded-[6px] border-2 border-dashed border-[var(--pom-accent)] bg-[#242426]/96 px-9 py-7 text-center shadow-[var(--pom-shadow-lg)]">
+          <div className="pom-pop-in flex flex-col items-center rounded-[6px] border-2 border-dashed border-[var(--pom-accent)] bg-[var(--pom-surface-glass-strong)] px-9 py-7 text-center shadow-[var(--pom-shadow-lg)]">
             <div className="pom-drop-ring relative mb-3 grid h-12 w-12 place-items-center rounded-full bg-[var(--pom-accent-soft)] text-[var(--pom-accent-strong)]">
               <DropPinIcon />
             </div>

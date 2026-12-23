@@ -15,6 +15,7 @@ import {
   saveFilmstripThumbHeight,
 } from "../lib/settings";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
+import { CloseIcon } from "./Icons";
 
 export type RevealPhotoRequest = {
   id: string;
@@ -43,6 +44,7 @@ type Props = {
   onRevealInFinder?: (path: string) => void;
   totalCount: number;
   dirtyCount?: number;
+  unplacedCount?: number;
   sort?: FilmstripSort;
   onSortChange?: (sort: FilmstripSort) => void;
   revealPhotoRequest?: RevealPhotoRequest | null;
@@ -82,6 +84,7 @@ export const Filmstrip = memo(function Filmstrip({
   onRevealInFinder,
   totalCount,
   dirtyCount = 0,
+  unplacedCount = 0,
   sort = "taken",
   onSortChange,
   revealPhotoRequest = null,
@@ -821,14 +824,14 @@ export const Filmstrip = memo(function Filmstrip({
               data-testid="pom-clear-selection"
               title="선택 해제 (⌘D)"
               onClick={() => onClearSelection?.()}
-              className="group/clear inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[3px] border border-[var(--pom-accent)]/35 bg-[var(--pom-accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-[#6cb2ff] transition hover:border-[var(--pom-accent)]/65 hover:bg-[var(--pom-accent)]/28 hover:text-[#98cbff] active:bg-[var(--pom-accent)]/35"
+              className="group/clear inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[3px] border border-[var(--pom-accent)]/35 bg-[var(--pom-accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-[var(--pom-link)] transition hover:border-[var(--pom-accent)]/65 hover:bg-[var(--pom-accent)]/28 hover:text-white active:bg-[var(--pom-accent)]/35"
             >
               <span>선택 {selectedIds.size}</span>
               <span
                 aria-hidden
-                className="text-[11px] leading-none text-[#6cb2ff]/80 transition group-hover/clear:text-white"
+                className="inline-flex items-center text-[var(--pom-link)]/80 transition group-hover/clear:text-white"
               >
-                ×
+                <CloseIcon size={9} />
               </span>
             </button>
           )}
@@ -838,7 +841,7 @@ export const Filmstrip = memo(function Filmstrip({
               data-testid="pom-clear-all"
               onClick={onClearAll}
               title="불러온 사진 목록 비우기 (원본 파일은 삭제되지 않음)"
-              className="hidden h-[20px] shrink-0 items-center rounded-[3px] border border-[var(--pom-line)]/80 bg-[#1a1a1d] px-1.5 text-[10.5px] leading-none text-[var(--pom-muted)] transition hover:border-[#52525a] hover:bg-[var(--pom-control)] hover:text-[var(--pom-ink)] sm:inline-flex"
+              className="hidden h-[20px] shrink-0 items-center rounded-[3px] border border-[var(--pom-line)]/80 bg-[var(--pom-well)] px-1.5 text-[10.5px] leading-none text-[var(--pom-muted)] transition hover:border-[var(--pom-control-border-hover)] hover:bg-[var(--pom-control)] hover:text-[var(--pom-ink)] sm:inline-flex"
             >
               비우기
             </button>
@@ -859,12 +862,21 @@ export const Filmstrip = memo(function Filmstrip({
                 </span>
               )}
               {activeSinglePhoto.gps ? (
-                <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--pom-map-accent-bright)]">
-                  · {activeSinglePhoto.gps.lat.toFixed(5)},{" "}
-                  {activeSinglePhoto.gps.lon.toFixed(5)}
-                  {activeSinglePhoto.direction != null
-                    ? ` · ${Math.round(activeSinglePhoto.direction)}°`
-                    : ""}
+                <span className="inline-flex shrink-0 items-center gap-1 text-[var(--pom-subtle)]">
+                  <span aria-hidden>·</span>
+                  <button
+                    type="button"
+                    data-testid="pom-filmstrip-gps"
+                    onClick={() => onCopyGps(activeSinglePhoto.id)}
+                    title="클릭해 GPS 좌표 복사 (⌘⇧C)"
+                    className="rounded-[3px] px-1 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-[var(--pom-map-accent-bright)] transition hover:bg-[var(--pom-control)]"
+                  >
+                    {activeSinglePhoto.gps.lat.toFixed(5)},{" "}
+                    {activeSinglePhoto.gps.lon.toFixed(5)}
+                    {activeSinglePhoto.direction != null
+                      ? ` · ${Math.round(activeSinglePhoto.direction)}°`
+                      : ""}
+                  </button>
                 </span>
               ) : (
                 <span className="shrink-0 text-[10.5px] text-[var(--pom-subtle)]">
@@ -903,9 +915,9 @@ export const Filmstrip = memo(function Filmstrip({
                   type="button"
                   aria-label="파일명 필터 지우기"
                   onClick={() => onSearchQueryChange("")}
-                  className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[2px] text-[10px] leading-none text-[var(--pom-muted)] hover:bg-[var(--pom-control)] hover:text-white"
+                  className="grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[2px] text-[var(--pom-muted)] hover:bg-[var(--pom-control)] hover:text-white"
                 >
-                  ×
+                  <CloseIcon size={9} />
                 </button>
               )}
             </div>
@@ -945,17 +957,25 @@ export const Filmstrip = memo(function Filmstrip({
           >
             {(
               [
-                ["all", "전체", "모든 사진 보기"],
-                ["unplaced", "미배치", "위치 없는 사진만 보기"],
+                ["all", "전체", "모든 사진 보기", 0],
+                [
+                  "unplaced",
+                  "미배치",
+                  unplacedCount > 0
+                    ? `위치 없는 사진 ${unplacedCount}장만 보기`
+                    : "위치 없는 사진만 보기",
+                  unplacedCount,
+                ],
                 [
                   "unsaved",
                   "미저장",
                   dirtyCount > 0
                     ? `저장하지 않은 변경 ${dirtyCount}장만 보기`
                     : "저장하지 않은 사진만 보기",
+                  dirtyCount,
                 ],
               ] as const
-            ).map(([mode, label, tip]) => {
+            ).map(([mode, label, tip, count]) => {
               const active = filterMode === mode;
               const isAmber = active && mode !== "all";
               return (
@@ -966,7 +986,7 @@ export const Filmstrip = memo(function Filmstrip({
                   aria-pressed={active}
                   title={tip}
                   onClick={() => onFilterModeChange(mode)}
-                  className={`h-full whitespace-nowrap rounded-[2px] px-2 leading-none transition ${
+                  className={`inline-flex h-full items-center gap-1 whitespace-nowrap rounded-[2px] px-2 leading-none transition ${
                     isAmber
                       ? "bg-[var(--pom-map-accent)]/20 font-medium text-[var(--pom-map-accent-bright)]"
                       : active
@@ -974,7 +994,18 @@ export const Filmstrip = memo(function Filmstrip({
                         : "hover:text-[var(--pom-ink)]"
                   }`}
                 >
-                  {label}
+                  <span>{label}</span>
+                  {count > 0 && (
+                    <span
+                      className={`text-[10px] tabular-nums ${
+                        isAmber
+                          ? "text-[var(--pom-map-accent-bright)]"
+                          : "text-[var(--pom-subtle)]"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
                 </button>
               );
             })}

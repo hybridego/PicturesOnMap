@@ -46,7 +46,7 @@ export function EmptyState({
               <>
                 {` ${importProgress.done} / ${importProgress.total}`}
                 <progress
-                  className="mt-2 block h-1.5 w-full"
+                  className="pom-progress mt-2 block w-full"
                   max={importProgress.total}
                   value={importProgress.done}
                 />
@@ -78,7 +78,7 @@ export function EmptyState({
               onClick={onLoadSamples}
               className={
                 desktop
-                  ? "h-9 rounded-[5px] px-2 text-[12px] text-[var(--pom-link)] hover:bg-[var(--pom-accent-soft)]"
+                  ? "h-9 rounded-[5px] px-3 text-[12px] font-medium text-[var(--pom-link)] transition hover:bg-[var(--pom-accent-soft)]"
                   : "pom-primary h-9 px-5 text-[13px]"
               }
             >

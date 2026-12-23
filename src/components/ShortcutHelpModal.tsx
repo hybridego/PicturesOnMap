@@ -1,4 +1,5 @@
 import { Modal } from "./Modal";
+import { CloseIcon } from "./Icons";
 
 type Props = {
   open: boolean;
@@ -69,16 +70,16 @@ export function ShortcutHelpModal({ open, onClose }: Props) {
   return (
     <Modal labelledBy="shortcut-help-title" onDismiss={onClose}>
       <div
-        className="pom-pop-in flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-[6px] border border-[#3a3a3f] bg-[#2b2b2e] text-[#e4e4e7] shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
+        className="pom-pop-in flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-surface-elev)] text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)]"
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-[#111113] bg-[#242426] px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-2.5">
           <div className="flex items-center gap-2">
-            <span className="grid h-5 w-5 place-items-center rounded-[3px] bg-[#2680eb]/20 text-[11px] font-bold text-[#5aa2f5]">
+            <span className="grid h-5 w-5 place-items-center rounded-[3px] bg-[var(--pom-accent-soft)] text-[11px] font-bold text-[var(--pom-link)]">
               ?
             </span>
             <h2
               id="shortcut-help-title"
-              className="text-[14px] font-semibold text-[#f4f4f6]"
+              className="text-[14px] font-semibold text-[var(--pom-ink-strong)]"
             >
               단축키 안내
             </h2>
@@ -86,33 +87,33 @@ export function ShortcutHelpModal({ open, onClose }: Props) {
           <button
             type="button"
             onClick={onClose}
-            className="grid h-6 w-6 place-items-center rounded-[4px] text-xs text-[#9c9ca4] transition hover:bg-[#3f3f45] hover:text-[#f4f4f6]"
+            className="grid h-6 w-6 place-items-center rounded-[4px] text-[var(--pom-muted)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)]"
             title="닫기 (Esc)"
             aria-label="닫기"
           >
-            ✕
+            <CloseIcon size={12} />
           </button>
         </div>
 
-        <div className="pom-scroll min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
-          <div className="space-y-4 text-xs">
+        <div className="pom-scroll min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          <div className="space-y-3 text-xs">
             {SECTIONS.map((sec) => (
               <div key={sec.title}>
-                <h3 className="mb-1.5 border-b border-[#3a3a3f]/70 pb-1 text-[11px] font-semibold tracking-wide text-[#9c9ca4]">
+                <h3 className="mb-1 border-b border-[var(--pom-line)]/70 pb-1 text-[11px] font-semibold tracking-wide text-[var(--pom-muted)]">
                   {sec.title}
                 </h3>
                 <div className="space-y-0.5">
                   {sec.items.map((item, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center justify-between gap-3 rounded-[4px] px-2 py-1.5 transition hover:bg-[#242426]"
+                      className="flex items-center justify-between gap-3 rounded-[4px] px-2 py-1 transition hover:bg-[var(--pom-surface)]"
                     >
-                      <span className="text-[#e4e4e7]">{item.desc}</span>
+                      <span className="text-[var(--pom-ink)]">{item.desc}</span>
                       <div className="flex shrink-0 items-center gap-1">
                         {item.keys.map((k, kIdx) => (
                           <kbd
                             key={kIdx}
-                            className="rounded-[3px] border border-[#3a3a3f] bg-[#161618] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#f4f4f6] shadow-[inset_0_-1px_0_rgba(0,0,0,0.45)]"
+                            className="rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-bg)] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--pom-ink-strong)] shadow-[inset_0_-1px_0_rgba(0,0,0,0.45)]"
                           >
                             {k}
                           </kbd>
@@ -126,7 +127,7 @@ export function ShortcutHelpModal({ open, onClose }: Props) {
           </div>
         </div>
 
-        <div className="shrink-0 border-t border-[#111113] bg-[#242426] px-4 py-2.5 text-right">
+        <div className="shrink-0 border-t border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-2.5 text-right">
           <button
             type="button"
             onClick={onClose}

@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { matchGpx } from "../lib/tauriApi";
+import { CloseIcon } from "./Icons";
 import type {
   GpxTrack,
   MatchOptions,
   MatchSuggestion,
   Photo,
 } from "../lib/types";
+
+function clampInt(raw: string, min: number, max: number, fallback: number): number {
+  if (raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
 
 type Props = {
   track: GpxTrack;
@@ -211,36 +219,37 @@ export function GpxPanel({
       }));
   }, [suggestions, photos]);
   const failCount = failures.length;
+  const hasClockShift = shiftMin !== 0 || shiftSec !== 0;
 
   return (
     <div
       data-testid="pom-gpx-panel"
-      className="pointer-events-auto absolute inset-y-0 left-0 z-30 flex w-[min(308px,calc(100%-16px))] flex-col overflow-hidden border-r border-[#111113] bg-[#242426] text-[#e4e4e7] shadow-[4px_0_20px_rgba(0,0,0,0.42)]"
+      className="pointer-events-auto absolute inset-y-0 left-0 z-30 flex w-[min(308px,calc(100%-16px))] flex-col overflow-hidden border-r border-[var(--pom-seam)] bg-[var(--pom-surface)] text-[var(--pom-ink)] shadow-[4px_0_20px_rgba(0,0,0,0.42)]"
     >
       {/* Sticky header */}
-      <div className="flex shrink-0 items-start justify-between gap-2 border-b border-[#111113] bg-[#2b2b2e] px-3.5 py-2.5">
+      <div className="flex shrink-0 items-start justify-between gap-2 border-b border-[var(--pom-seam)] bg-[var(--pom-surface-elev)] px-3.5 py-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <span
-              className="h-2 w-2 shrink-0 rounded-[2px] bg-[#378ef0]"
+              className="h-2 w-2 shrink-0 rounded-[2px] bg-[var(--pom-accent-strong)]"
               aria-hidden
             />
-            <h3 className="truncate text-[13px] font-semibold tracking-tight text-[#f4f4f6]">
+            <h3 className="truncate text-[13px] font-semibold tracking-tight text-[var(--pom-ink-strong)]">
               GPX 트랙 맞추기
             </h3>
           </div>
-          <p className="mt-0.5 text-[11px] leading-snug text-[#9c9ca4]">
+          <p className="mt-0.5 text-[11px] leading-snug text-[var(--pom-muted)]">
             사진의 촬영 시각과 트랙을 비교해 위치를 찾습니다.
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] text-xs text-[#9c9ca4] transition hover:bg-[#3f3f45] hover:text-[#f4f4f6]"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] text-[var(--pom-muted)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)]"
           title="닫기"
           aria-label="닫기"
         >
-          ✕
+          <CloseIcon size={12} />
         </button>
       </div>
 
@@ -249,30 +258,30 @@ export function GpxPanel({
         {/* Track summary well */}
         <div className="mb-3">
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#9c9ca4]">
+            <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--pom-muted)]">
               트랙 정보
             </p>
             {onFitTrack && (
               <button
                 type="button"
                 onClick={onFitTrack}
-                className="rounded-[3px] border border-[#3a3a3f] bg-[#343438] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[#e4e4e7] transition hover:bg-[#3f3f45] hover:text-[#f4f4f6]"
+                className="rounded-[3px] border border-[var(--pom-line)] bg-[var(--pom-control)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--pom-ink)] transition hover:bg-[var(--pom-control-hover)] hover:text-[var(--pom-ink-strong)]"
                 title="GPX 트랙 전체 범위로 지도 맞추기"
               >
                 트랙 보기
               </button>
             )}
           </div>
-          <div className="rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2.5 py-2 text-xs text-[#e4e4e7]">
+          <div className="rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2.5 py-2 text-xs text-[var(--pom-ink)]">
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate font-medium text-[#f4f4f6]">
+              <span className="truncate font-medium text-[var(--pom-ink-strong)]">
                 {track.name ?? "이름 없는 트랙"}
               </span>
-              <span className="shrink-0 text-[11px] tabular-nums text-[#9c9ca4]">
+              <span className="shrink-0 text-[11px] tabular-nums text-[var(--pom-muted)]">
                 {track.pointCount}포인트 (시각 {track.timedCount})
               </span>
             </div>
-            <p className="mt-1 font-mono text-[11px] tabular-nums text-[#9c9ca4]">
+            <p className="mt-1 font-mono text-[11px] tabular-nums text-[var(--pom-subtle)]">
               {formatTrackRange(
                 track.startUnix,
                 track.endUnix,
@@ -282,12 +291,12 @@ export function GpxPanel({
           </div>
         </div>
 
-        <div className="space-y-3 border-t border-[#3a3a3f] pt-3">
+        <div className="space-y-3 border-t border-[var(--pom-line)] pt-3">
           {/* Camera timezone select */}
           <div>
             <label
               htmlFor="gpx-timezone"
-              className="block text-[11px] font-semibold tracking-wide text-[#9c9ca4]"
+              className="block text-[11px] font-semibold tracking-wide text-[var(--pom-muted)]"
             >
               카메라 시간대
             </label>
@@ -295,34 +304,49 @@ export function GpxPanel({
               id="gpx-timezone"
               value={timezoneMinutes}
               onChange={(e) => setTimezoneMinutes(Number(e.target.value))}
-              className="mt-1.5 h-[28px] w-full rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2 text-xs text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45"
+              className="mt-1.5 h-[28px] w-full rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2 text-xs text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)]"
             >
               {timezones.map((tz) => (
                 <option
                   key={tz.offsetMinutes}
                   value={tz.offsetMinutes}
-                  className="bg-[#18181a] text-[#e4e4e7]"
+                  className="bg-[var(--pom-well)] text-[var(--pom-ink)]"
                 >
                   {tz.label}
                 </option>
               ))}
             </select>
-            <p className="mt-1 text-[10.5px] leading-snug text-[var(--pom-muted)]">
+            <p className="mt-1 text-[10.5px] leading-snug text-[var(--pom-subtle)]">
               파일에 시간대 정보가 있는 사진은 파일 값을 우선 사용
             </p>
           </div>
 
           {/* Camera clock shift */}
-          <div className="border-t border-[#3a3a3f] pt-3">
-            <span className="block text-[11px] font-semibold tracking-wide text-[#9c9ca4]">
-              카메라 시계 보정
-            </span>
+          <div className="border-t border-[var(--pom-line)] pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="block text-[11px] font-semibold tracking-wide text-[var(--pom-muted)]">
+                카메라 시계 보정
+              </span>
+              {hasClockShift && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShiftSign("+");
+                    setShiftMin(0);
+                    setShiftSec(0);
+                  }}
+                  className="rounded-[3px] px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-[var(--pom-link)] transition hover:bg-[var(--pom-accent-soft)]"
+                >
+                  0초로
+                </button>
+              )}
+            </div>
             <div className="mt-1.5 flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setShiftSign((s) => (s === "+" ? "-" : "+"))}
-                className="h-[28px] w-[28px] shrink-0 rounded-[4px] border border-[#3a3a3f] bg-[#343438] font-mono text-xs font-semibold text-[#f4f4f6] transition hover:bg-[#3f3f45] active:bg-[#4a4a52]"
-                title="부호 전환 (+ / -)"
+                className="h-[28px] w-[28px] shrink-0 rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] font-mono text-xs font-semibold text-[var(--pom-ink-strong)] transition hover:bg-[var(--pom-control-hover)] active:bg-[var(--pom-control-active)]"
+                title="부호 전환 (+ / −)"
               >
                 {shiftSign}
               </button>
@@ -333,16 +357,11 @@ export function GpxPanel({
                   max={1440}
                   value={shiftMin}
                   onChange={(e) =>
-                    setShiftMin(
-                      Math.min(
-                        1440,
-                        Math.max(0, Math.trunc(Number(e.target.value))),
-                      ),
-                    )
+                    setShiftMin(clampInt(e.target.value, 0, 1440, 0))
                   }
-                  className="h-[28px] w-full rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2 text-center text-xs tabular-nums text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45"
+                  className="h-[28px] w-full rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)]"
                 />
-                <span className="text-[11px] text-[#9c9ca4]">분</span>
+                <span className="text-[11px] text-[var(--pom-muted)]">분</span>
               </label>
               <label className="flex flex-1 items-center gap-1">
                 <input
@@ -351,24 +370,22 @@ export function GpxPanel({
                   max={59}
                   value={shiftSec}
                   onChange={(e) =>
-                    setShiftSec(
-                      Math.min(
-                        59,
-                        Math.max(0, Math.trunc(Number(e.target.value))),
-                      ),
-                    )
+                    setShiftSec(clampInt(e.target.value, 0, 59, 0))
                   }
-                  className="h-[28px] w-full rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2 text-center text-xs tabular-nums text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45"
+                  className="h-[28px] w-full rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)]"
                 />
-                <span className="text-[11px] text-[#9c9ca4]">초</span>
+                <span className="text-[11px] text-[var(--pom-muted)]">초</span>
               </label>
             </div>
+            <p className="mt-1 text-[10.5px] leading-snug text-[var(--pom-subtle)]">
+              카메라 시계가 느리면 +, 빠르면 −로 보정
+            </p>
           </div>
 
           {/* Max gap & target scope */}
-          <div className="space-y-2.5 border-t border-[#3a3a3f] pt-3">
-            <label className="flex items-center justify-between gap-2 text-xs text-[#e4e4e7]">
-              <span className="shrink-0 text-[11px] font-semibold tracking-wide text-[#9c9ca4]">
+          <div className="space-y-2.5 border-t border-[var(--pom-line)] pt-3">
+            <label className="flex items-center justify-between gap-2 text-xs text-[var(--pom-ink)]">
+              <span className="shrink-0 text-[11px] font-semibold tracking-wide text-[var(--pom-muted)]">
                 허용 간격
               </span>
               <span className="flex items-center gap-1.5">
@@ -378,49 +395,47 @@ export function GpxPanel({
                   max={1440}
                   value={maxGapMinutes}
                   onChange={(e) =>
-                    setMaxGapMinutes(
-                      Math.min(
-                        1440,
-                        Math.max(1, Math.trunc(Number(e.target.value))),
-                      ),
-                    )
+                    setMaxGapMinutes(clampInt(e.target.value, 1, 1440, 1))
                   }
-                  className="h-[26px] w-16 rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2 text-center text-xs tabular-nums text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45"
+                  className="h-[26px] w-16 rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2 text-center text-xs tabular-nums text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)]"
                 />
-                <span className="text-[11px] text-[#9c9ca4]">분</span>
+                <span className="text-[11px] text-[var(--pom-muted)]">분</span>
               </span>
             </label>
 
-            <label className="flex items-center justify-between gap-2 text-xs text-[#e4e4e7]">
-              <span className="shrink-0 text-[11px] font-semibold tracking-wide text-[#9c9ca4]">
+            <label className="flex items-center justify-between gap-2 text-xs text-[var(--pom-ink)]">
+              <span className="shrink-0 text-[11px] font-semibold tracking-wide text-[var(--pom-muted)]">
                 대상
               </span>
               <select
                 value={scope}
                 onChange={(e) => setScope(e.target.value as "selected" | "all")}
-                className="h-[26px] w-[164px] rounded-[4px] border border-[#3a3a3f] bg-[#18181a] px-2 text-xs text-[#e4e4e7] transition focus:border-[#2680eb] focus:outline-none focus:ring-2 focus:ring-[#2680eb]/45 disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-[26px] w-[164px] rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] px-2 text-xs text-[var(--pom-ink)] transition focus:border-[var(--pom-accent)] focus:outline-none focus:ring-2 focus:ring-[var(--pom-ring)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {(selectedCount > 0 || scope === "selected") && (
                   <option
                     value="selected"
-                    className="bg-[#18181a] text-[#e4e4e7]"
+                    className="bg-[var(--pom-well)] text-[var(--pom-ink)]"
                   >
                     선택한 {selectedCount}장
                   </option>
                 )}
-                <option value="all" className="bg-[#18181a] text-[#e4e4e7]">
+                <option
+                  value="all"
+                  className="bg-[var(--pom-well)] text-[var(--pom-ink)]"
+                >
                   전체 ({totalCount}장)
                 </option>
               </select>
             </label>
 
             {/* Overwrite GPS checkbox */}
-            <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-[#e4e4e7]">
+            <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-[var(--pom-ink)]">
               <input
                 type="checkbox"
                 checked={overwriteGps}
                 onChange={(e) => setOverwriteGps(e.target.checked)}
-                className="h-3.5 w-3.5 rounded-[3px] accent-[#2680eb]"
+                className="h-3.5 w-3.5 rounded-[3px] accent-[var(--pom-accent)]"
               />
               <span>이미 위치가 있는 사진도 덮어쓰기</span>
             </label>
@@ -428,21 +443,23 @@ export function GpxPanel({
         </div>
 
         {failures.length > 0 && (
-          <div className="mt-3 border-t border-[#3a3a3f] pt-3">
-            <p className="mb-1.5 text-[10.5px] font-semibold tracking-wide text-[#9c9ca4]">
+          <div className="mt-3 border-t border-[var(--pom-line)] pt-3">
+            <p className="mb-1.5 text-[10.5px] font-semibold tracking-wide text-[var(--pom-muted)]">
               매칭 실패 ({failures.length})
             </p>
-            <div className="pom-scroll max-h-24 overflow-y-auto rounded-[4px] border border-[#3a3a3f] bg-[#18181a] p-2">
+            <div className="pom-scroll max-h-24 overflow-y-auto rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-well)] p-2">
               <div className="space-y-1">
                 {failures.map((f) => (
                   <div
                     key={f.photoId}
                     className="flex items-center justify-between gap-2 text-[11px]"
                   >
-                    <span className="truncate font-medium text-[#e4e4e7]">
+                    <span className="truncate font-medium text-[var(--pom-ink)]">
                       {f.photoName}
                     </span>
-                    <span className="shrink-0 text-[#e5534b]">{f.message}</span>
+                    <span className="shrink-0 text-[var(--pom-danger-ink)]">
+                      {f.message}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -452,7 +469,7 @@ export function GpxPanel({
       </div>
 
       {/* Sticky footer */}
-      <div className="shrink-0 border-t border-[#111113] bg-[#2b2b2e] px-3.5 py-2.5">
+      <div className="shrink-0 border-t border-[var(--pom-seam)] bg-[var(--pom-surface-elev)] px-3.5 py-2.5">
         <div
           role="status"
           className="text-[11.5px] tabular-nums text-[var(--pom-muted)]"
@@ -465,7 +482,7 @@ export function GpxPanel({
             "대상 사진에 모두 위치가 있습니다."
           ) : current?.error ? (
             <span
-              className="block truncate text-[#f28b82]"
+              className="block truncate text-[var(--pom-danger-ink)]"
               title={current.error}
             >
               매칭 실패 · {current.error}

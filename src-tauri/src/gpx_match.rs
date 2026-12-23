@@ -138,6 +138,10 @@ pub fn parse_photo_utc(
     utc_timestamp.checked_add(options.clock_shift_seconds)
 }
 
+fn valid_track_coord(lat: f64, lon: f64) -> bool {
+    lat.is_finite() && lon.is_finite() && lat.abs() <= 90.0 && lon.abs() <= 180.0
+}
+
 pub fn load_gpx(path: &Path) -> Result<GpxTrack, String> {
     let file = File::open(path).map_err(|e| format!("GPX 열기 실패: {e}"))?;
     let reader = BufReader::new(file);
@@ -152,6 +156,9 @@ pub fn load_gpx(path: &Path) -> Result<GpxTrack, String> {
             let mut seg_pts = Vec::with_capacity(seg.points.len());
             for pt in seg.points {
                 let (lat, lon) = (pt.point().y(), pt.point().x());
+                if !valid_track_coord(lat, lon) {
+                    continue;
+                }
                 let time_unix = pt.time.map(|t| {
                     let odt: OffsetDateTime = t.into();
                     odt.unix_timestamp()
@@ -177,6 +184,9 @@ pub fn load_gpx(path: &Path) -> Result<GpxTrack, String> {
             let mut seg_pts = Vec::with_capacity(route.points.len());
             for pt in route.points {
                 let (lat, lon) = (pt.point().y(), pt.point().x());
+                if !valid_track_coord(lat, lon) {
+                    continue;
+                }
                 let time_unix = pt.time.map(|t| {
                     let odt: OffsetDateTime = t.into();
                     odt.unix_timestamp()
@@ -223,6 +233,7 @@ pub fn index_track(track_id: String, track: &GpxTrack) -> IndexedGpxTrack {
     let mut timed: Vec<TimedTrackPoint> = track
         .points
         .iter()
+        .filter(|p| valid_track_coord(p.lat, p.lon))
         .filter_map(|p| {
             p.time_unix.map(|t| TimedTrackPoint {
                 lat: p.lat,
@@ -784,6 +795,38 @@ mod tests {
         let g2 = res_indexed[0].gps.as_ref().unwrap();
         assert!((g1.lat - g2.lat).abs() < 1e-9);
         assert!((g1.lon - g2.lon).abs() < 1e-9);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_load_gpx_rejects_out_of_range_and_index_filters_invalid_coords() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("pom_gpx_bad_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let gpx_path = temp_dir.join("bad.gpx");
+        let gpx_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <trkseg>
+      <trkpt lat="95.0" lon="127.0"><time>2024-05-12T00:00:00Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>"#;
+        std::fs::write(&gpx_path, gpx_xml).unwrap();
+        assert!(load_gpx(&gpx_path).is_err());
+
+        // Programmatic tracks with corrupt coords are also filtered before matching.
+        let track = make_track(vec![
+            (f64::NAN, 127.0, 1000),
+            (95.0, 127.0, 1010),
+            (37.5, 127.0, 1020),
+            (37.5, 220.0, 1030),
+        ]);
+        let indexed = index_track("bad".into(), &track);
+        assert_eq!(indexed.timed.len(), 1);
+        assert_eq!(indexed.timed[0].lat, 37.5);
+        assert_eq!(indexed.timed[0].lon, 127.0);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

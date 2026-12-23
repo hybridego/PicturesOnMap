@@ -19,17 +19,24 @@ export function SaveModal({ progress, onClose }: Props) {
       labelledBy="save-modal-title"
       onDismiss={progress.running ? undefined : onClose}
     >
-      <div className="pom-pop-in w-full max-w-md overflow-hidden rounded-[6px] border border-[#3a3a3f] bg-[#2b2b2e] text-[#e4e4e7] shadow-[0_24px_64px_rgba(0,0,0,0.65)]">
-        <div className="border-b border-[#111113] bg-[#242426] px-4 py-3">
-          <h3
-            id="save-modal-title"
-            className="text-[14px] font-semibold text-[#f4f4f6]"
-          >
-            GPS 저장
-          </h3>
+      <div className="pom-pop-in w-full max-w-md overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-surface-elev)] text-[var(--pom-ink)] shadow-[var(--pom-shadow-lg)]">
+        <div className="border-b border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3
+              id="save-modal-title"
+              className="text-[14px] font-semibold text-[var(--pom-ink-strong)]"
+            >
+              GPS 저장
+            </h3>
+            {progress.running && (
+              <span className="font-mono text-[11px] tabular-nums text-[var(--pom-muted)]">
+                {pct}%
+              </span>
+            )}
+          </div>
           <p
             role="status"
-            className="mt-0.5 text-xs tabular-nums text-[#9c9ca4]"
+            className="mt-0.5 text-xs tabular-nums text-[var(--pom-muted)]"
           >
             {progress.running
               ? `원본에 GPS 정보를 저장하는 중… ${progress.done}/${progress.total}`
@@ -39,11 +46,16 @@ export function SaveModal({ progress, onClose }: Props) {
 
         <div className="px-4 py-4">
           <progress
-            className="block h-1.5 w-full"
+            className="pom-progress block w-full"
             aria-label="GPS 저장 진행률"
             max={100}
             value={pct}
           />
+          {!progress.running && failures.length === 0 && successes > 0 && (
+            <p className="mt-3 text-xs text-[var(--pom-muted)]">
+              모든 변경 내용이 원본 사진 메타데이터에 저장되었습니다.
+            </p>
+          )}
           {!progress.running && failures.length > 0 && (
             <p className="mt-3 text-xs text-[var(--pom-ink)]">
               실패한 사진은 미저장으로 남습니다. 원인을 확인한 뒤 다시
@@ -51,14 +63,14 @@ export function SaveModal({ progress, onClose }: Props) {
             </p>
           )}
           {failures.length > 0 && !progress.running && (
-            <ul className="pom-scroll mt-3.5 max-h-40 overflow-auto rounded-[4px] border border-[#3a3a3f] bg-[#161618] p-2.5 text-xs">
+            <ul className="pom-scroll mt-3.5 max-h-40 overflow-auto rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-bg)] p-2.5 text-xs">
               {failures.map((f) => (
                 <li
                   key={f.path}
-                  className="mb-2 border-b border-[#3a3a3f]/60 pb-2 last:mb-0 last:border-b-0 last:pb-0"
+                  className="mb-2 border-b border-[var(--pom-line)]/60 pb-2 last:mb-0 last:border-b-0 last:pb-0"
                 >
                   <div
-                    className="truncate font-medium text-[#f28b82]"
+                    className="truncate font-medium text-[var(--pom-danger-ink)]"
                     title={f.path}
                   >
                     {f.path.split(/[/\\]/).pop()}
@@ -73,7 +85,7 @@ export function SaveModal({ progress, onClose }: Props) {
         </div>
 
         {!progress.running && (
-          <div className="flex justify-end border-t border-[#111113] bg-[#242426] px-4 py-2.5">
+          <div className="flex justify-end border-t border-[var(--pom-seam)] bg-[var(--pom-surface)] px-4 py-2.5">
             <button
               type="button"
               autoFocus

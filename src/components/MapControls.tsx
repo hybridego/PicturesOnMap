@@ -95,7 +95,9 @@ export const MapToolbar = memo(function MapToolbar({
         >
           <span
             className={`h-1.5 w-1.5 rounded-full transition ${
-              showBreadcrumb ? "bg-[var(--pom-map-accent)]" : "bg-[#55555e]"
+              showBreadcrumb
+                ? "bg-[var(--pom-map-accent)]"
+                : "bg-[var(--pom-subtle)]/50"
             }`}
             aria-hidden
           />
@@ -106,7 +108,7 @@ export const MapToolbar = memo(function MapToolbar({
 
         {backendWarning && (
           <div
-            className="shrink-0 whitespace-nowrap rounded-[3px] border border-[var(--pom-danger)]/45 bg-[var(--pom-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[#f28b82]"
+            className="shrink-0 whitespace-nowrap rounded-[3px] border border-[var(--pom-danger)]/45 bg-[var(--pom-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--pom-danger-ink)]"
             title="exiftool이 설치되어 있지 않아 GPS 읽기/쓰기가 불가합니다"
           >
             exiftool 필요
@@ -207,7 +209,7 @@ export const MapControls = memo(function MapControls({
             ? `배치된 사진 ${placedCount}장 모두 보기 (F)`
             : "배치된 사진이 없습니다"
         }
-        className="inline-flex h-[24px] items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] px-2.5 text-[11.5px] font-medium leading-none text-[var(--pom-ink)] transition enabled:hover:border-[#52525a] enabled:hover:bg-[var(--pom-control-hover)] enabled:hover:text-[var(--pom-ink-strong)] disabled:cursor-not-allowed disabled:opacity-40"
+        className="inline-flex h-[24px] items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-control)] px-2.5 text-[11.5px] font-medium leading-none text-[var(--pom-ink)] transition enabled:hover:border-[var(--pom-control-border-hover)] enabled:hover:bg-[var(--pom-control-hover)] enabled:hover:text-[var(--pom-ink-strong)] disabled:cursor-not-allowed disabled:opacity-40"
       >
         <FitIcon active={hasPlaced} />
         <span>모두 보기</span>

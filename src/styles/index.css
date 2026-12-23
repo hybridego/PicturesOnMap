@@ -11,6 +11,7 @@
 :root {
   /* Adobe Lightroom Classic — Neutral Dark Graphite Studio Palette */
   --pom-bg: #161618;
+  --pom-well: #18181a;
   --pom-tray: #1c1c1e;
   --pom-surface: #242426;
   --pom-surface-elev: #2b2b2e;
@@ -19,6 +20,7 @@
   --pom-control: #343438;
   --pom-control-hover: #3f3f45;
   --pom-control-active: #4a4a52;
+  --pom-control-border-hover: #52525a;
 
   /* Crisp desktop seams & hairlines */
   --pom-seam: #111113;
@@ -35,6 +37,7 @@
   --pom-link: #85beff;
   --pom-primary: #1769c9;
   --pom-primary-hover: #1c73d4;
+  --pom-primary-active: #1256aa;
   --pom-accent: #2680eb;
   --pom-accent-strong: #378ef0;
   --pom-accent-pressed: #1473e6;
@@ -49,6 +52,7 @@
   /* Status tokens */
   --pom-success: #3cb371;
   --pom-danger: #e5534b;
+  --pom-danger-ink: #f28b82;
   --pom-danger-soft: rgba(229, 83, 75, 0.16);
 
   /* Subtle dark desktop elevation */
@@ -88,8 +92,34 @@ body {
   }
 
   .pom-primary:enabled:hover { background: var(--pom-primary-hover); }
-  .pom-primary:enabled:active { background: #1256aa; }
-  .pom-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+  .pom-primary:enabled:active { background: var(--pom-primary-active); }
+  .pom-primary:disabled { opacity: 0.48; cursor: not-allowed; }
+
+  .pom-progress {
+    appearance: none;
+    -webkit-appearance: none;
+    height: 6px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--pom-bg);
+    border: 1px solid var(--pom-line);
+  }
+
+  .pom-progress::-webkit-progress-bar {
+    background: var(--pom-bg);
+    border-radius: 999px;
+  }
+
+  .pom-progress::-webkit-progress-value {
+    background: var(--pom-accent);
+    border-radius: 999px;
+    transition: width 160ms ease-out;
+  }
+
+  .pom-progress::-moz-progress-bar {
+    background: var(--pom-accent);
+    border-radius: 999px;
+  }
 }
 
 button:enabled { cursor: pointer; }
@@ -577,7 +607,7 @@ a:focus-visible {
 .pom-filmstrip,
 .pom-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #3e3e44 #18181a;
+  scrollbar-color: #3e3e44 var(--pom-well);
 }
 
 .pom-filmstrip::-webkit-scrollbar {
@@ -597,10 +627,10 @@ a:focus-visible {
 
 .pom-filmstrip::-webkit-scrollbar-thumb:hover,
 .pom-scroll::-webkit-scrollbar-thumb:hover {
-  background: #52525a;
+  background: var(--pom-control-border-hover);
 }
 
 .pom-filmstrip::-webkit-scrollbar-track,
 .pom-scroll::-webkit-scrollbar-track {
-  background: #18181a;
+  background: var(--pom-well);
 }

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parseCoordinateInput } from "../lib/coords";
+import { CloseIcon } from "./Icons";
 
 export type GeocodeHit = {
   displayName: string;
@@ -240,7 +241,7 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
         if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
       }}
     >
-      <div className="flex h-[28px] items-center gap-1.5 rounded-[4px] border border-[#3a3a3f] bg-[#161618] px-2.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] transition focus-within:border-[#2680eb] focus-within:ring-2 focus-within:ring-[#2680eb]/45">
+      <div className="flex h-[28px] items-center gap-1.5 rounded-[4px] border border-[var(--pom-line)] bg-[var(--pom-bg)] px-2.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] transition focus-within:border-[var(--pom-accent)] focus-within:ring-2 focus-within:ring-[var(--pom-ring)]">
         <SearchIcon />
         <input
           ref={inputRef}
@@ -265,10 +266,10 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
           }}
           onKeyDown={handleKeyDown}
           placeholder="주소·장소·좌표 검색"
-          className="min-w-0 flex-1 bg-transparent text-[12px] text-[#e4e4e7] outline-none placeholder:text-[var(--pom-subtle)]"
+          className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--pom-ink)] outline-none placeholder:text-[var(--pom-subtle)]"
         />
         {loading && (
-          <span className="shrink-0 text-[10.5px] text-[#9c9ca4]">
+          <span className="shrink-0 text-[10.5px] text-[var(--pom-subtle)]">
             검색 중…
           </span>
         )}
@@ -279,9 +280,9 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
             onClick={handleClear}
             aria-label="검색어 지우기"
             title="지우기"
-            className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[3px] text-[#9c9ca4] transition hover:bg-[#343438] hover:text-[#f4f4f6]"
+            className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[3px] text-[var(--pom-subtle)] transition hover:bg-[var(--pom-control)] hover:text-[var(--pom-ink-strong)]"
           >
-            <ClearIcon />
+            <CloseIcon size={10} />
           </button>
         )}
       </div>
@@ -290,15 +291,15 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
         <ul
           id={LISTBOX_ID}
           role="listbox"
-          className="pom-pop-in absolute left-0 right-0 top-[calc(100%+4px)] z-40 min-w-[220px] overflow-hidden rounded-[6px] border border-[#3a3a3f] bg-[#2b2b2e] py-1 text-[#e4e4e7] shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
+          className="pom-pop-in absolute left-0 right-0 top-[calc(100%+4px)] z-40 min-w-[220px] overflow-hidden rounded-[6px] border border-[var(--pom-line)] bg-[var(--pom-surface-elev)] py-1 text-[var(--pom-ink)] shadow-[var(--pom-shadow)]"
         >
           {error && (
-            <li className="px-3 py-1.5 text-[11.5px] text-[#e5534b]">
+            <li className="px-3 py-1.5 text-[11.5px] text-[var(--pom-danger-ink)]">
               {error}
             </li>
           )}
           {!error && hits.length === 0 && hasSearched && !loading && (
-            <li className="px-3 py-2.5 text-center text-[11.5px] text-[#9c9ca4]">
+            <li className="px-3 py-2.5 text-center text-[11.5px] text-[var(--pom-muted)]">
               검색 결과가 없습니다
             </li>
           )}
@@ -322,7 +323,7 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
                   className={`flex w-full items-center gap-2 truncate rounded-[4px] px-2.5 py-1.5 text-left text-[12px] transition ${
                     isActive
                       ? "bg-[var(--pom-primary)] font-medium text-white"
-                      : "text-[#e4e4e7] hover:bg-[#343438]"
+                      : "text-[var(--pom-ink)] hover:bg-[var(--pom-control)]"
                   }`}
                 >
                   <span className="truncate">{hit.displayName}</span>
@@ -331,7 +332,7 @@ export const AddressSearch = memo(function AddressSearch({ onSelect }: Props) {
             );
           })}
           {!parsedCoordHit && (
-            <li className="mt-1 border-t border-[#3a3a3f] px-3 pb-1 pt-1.5 text-[10px] text-[var(--pom-subtle)]">
+            <li className="mt-1 border-t border-[var(--pom-line)] px-3 pb-1 pt-1.5 text-[10px] text-[var(--pom-subtle)]">
               © OpenStreetMap Nominatim
             </li>
           )}
@@ -348,7 +349,7 @@ function SearchIcon() {
       height="13"
       viewBox="0 0 24 24"
       fill="none"
-      className="shrink-0 text-[#9c9ca4]"
+      className="shrink-0 text-[var(--pom-subtle)]"
       aria-hidden
     >
       <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="2" />
@@ -356,19 +357,6 @@ function SearchIcon() {
         d="M16.5 16.5 21 21"
         stroke="currentColor"
         strokeWidth="2"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function ClearIcon() {
-  return (
-    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <path
-        d="M6 6l12 12M18 6L6 18"
-        stroke="currentColor"
-        strokeWidth="2.3"
         strokeLinecap="round"
       />
     </svg>

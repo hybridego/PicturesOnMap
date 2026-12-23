@@ -211,7 +211,14 @@ fn argfile_path(path: &Path) -> Result<String, String> {
 }
 
 fn norm_key(p: &str) -> String {
-    p.replace('\\', "/")
+    let mut s = p.replace('\\', "/");
+    while let Some(rest) = s.strip_prefix("./") {
+        if rest.is_empty() {
+            break;
+        }
+        s = rest.to_string();
+    }
+    s
 }
 
 fn as_f64(v: Option<&Value>) -> Option<f64> {
@@ -235,67 +242,157 @@ fn usable_datetime(s: &str) -> bool {
     s.len() >= 19 && !s.starts_with("0000") && s.as_bytes()[4] == b':'
 }
 
+/// Validate and normalize an EXIF/ISO UTC offset string into "±HH:MM".
+fn normalize_offset(raw: &str) -> Option<String> {
+    let sec = crate::gpx_match::parse_offset_seconds(raw)?;
+    let sign = if sec < 0 { '-' } else { '+' };
+    let abs = sec.abs();
+    let h = abs / 3600;
+    let m = (abs % 3600) / 60;
+    Some(format!("{sign}{h:02}:{m:02}"))
+}
+
 /// Split "2024:05:12 14:30:00+09:00" into ("2024:05:12 14:30:00", Some("+09:00")).
 fn split_offset(s: &str) -> (String, Option<String>) {
     let base: String = s.chars().take(19).collect();
     let rest = s.get(19..).unwrap_or("");
     // Skip sub-seconds like ".123"
-    let rest = rest.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
-    let off = if rest == "Z" {
-        Some("+00:00".to_string())
-    } else if rest.len() >= 6 && (rest.starts_with('+') || rest.starts_with('-')) {
-        rest.get(..6).map(str::to_owned)
-    } else {
+    let rest = rest
+        .trim_start_matches(|c: char| c == '.' || c.is_ascii_digit())
+        .trim();
+    let off = if rest.is_empty() {
         None
+    } else {
+        normalize_offset(rest)
     };
     (base, off)
 }
 
-fn meta_from_row(row: &serde_json::Map<String, Value>) -> ExifMeta {
-    let mut lat = as_f64(row.get("GPSLatitude"));
-    let mut lon = as_f64(row.get("GPSLongitude"));
-    // EXIF stores unsigned values + Ref; Composite/XMP may already be signed.
-    if let (Some(v), Some(r)) = (lat, as_text(row.get("GPSLatitudeRef"))) {
-        if r.starts_with('S') && v > 0.0 {
-            lat = Some(-v);
-        }
-    }
-    if let (Some(v), Some(r)) = (lon, as_text(row.get("GPSLongitudeRef"))) {
-        if r.starts_with('W') && v > 0.0 {
-            lon = Some(-v);
-        }
-    }
-    let gps = match (lat, lon) {
-        (Some(lat), Some(lon))
-            if lat.abs() <= 90.0 && lon.abs() <= 180.0 && !(lat == 0.0 && lon == 0.0) =>
-        {
-            Some(GpsPoint { lat, lon })
-        }
-        _ => None,
-    };
+fn first_f64(row: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<f64> {
+    keys.iter().find_map(|k| as_f64(row.get(*k)))
+}
 
-    let direction = as_f64(row.get("GPSImgDirection")).filter(|d| (0.0..=360.0).contains(d));
-    let direction = direction.map(|d| if d >= 360.0 { 0.0 } else { d });
+fn first_text(row: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|k| as_text(row.get(*k)))
+}
+
+fn apply_hemisphere_ref(val: f64, ref_str: Option<&str>, neg_char: char) -> f64 {
+    let Some(r) = ref_str else {
+        return val;
+    };
+    if r.trim().to_ascii_uppercase().starts_with(neg_char) && val > 0.0 {
+        -val
+    } else {
+        val
+    }
+}
+
+fn valid_gps(lat: f64, lon: f64) -> Option<GpsPoint> {
+    if lat.is_finite()
+        && lon.is_finite()
+        && lat.abs() <= 90.0
+        && lon.abs() <= 180.0
+        && !(lat == 0.0 && lon == 0.0)
+    {
+        Some(GpsPoint {
+            lat: if lat == 0.0 { 0.0 } else { lat },
+            lon: if lon == 0.0 { 0.0 } else { lon },
+        })
+    } else {
+        None
+    }
+}
+
+fn gps_from_row(row: &serde_json::Map<String, Value>) -> Option<GpsPoint> {
+    // Resolve GPS with strict same-group priority so EXIF coordinates are never
+    // paired with a Composite/XMP hemisphere Ref from another metadata group.
+    if let (Some(lat), Some(lon)) = (
+        as_f64(row.get("EXIF:GPSLatitude")),
+        as_f64(row.get("EXIF:GPSLongitude")),
+    ) {
+        let lat = apply_hemisphere_ref(lat, as_text(row.get("EXIF:GPSLatitudeRef")).as_deref(), 'S');
+        let lon = apply_hemisphere_ref(lon, as_text(row.get("EXIF:GPSLongitudeRef")).as_deref(), 'W');
+        if let Some(pt) = valid_gps(lat, lon) {
+            return Some(pt);
+        }
+    }
+    // XMP and Composite coordinates from `exiftool -n` are already signed.
+    if let (Some(lat), Some(lon)) = (
+        as_f64(row.get("XMP:GPSLatitude")),
+        as_f64(row.get("XMP:GPSLongitude")),
+    ) {
+        if let Some(pt) = valid_gps(lat, lon) {
+            return Some(pt);
+        }
+    }
+    if let (Some(lat), Some(lon)) = (
+        as_f64(row.get("Composite:GPSLatitude")),
+        as_f64(row.get("Composite:GPSLongitude")),
+    ) {
+        if let Some(pt) = valid_gps(lat, lon) {
+            return Some(pt);
+        }
+    }
+    // Ungrouped fallback (compatibility with fixtures/tools omitting -G0).
+    if let (Some(lat), Some(lon)) = (
+        as_f64(row.get("GPSLatitude")),
+        as_f64(row.get("GPSLongitude")),
+    ) {
+        let lat = apply_hemisphere_ref(lat, as_text(row.get("GPSLatitudeRef")).as_deref(), 'S');
+        let lon = apply_hemisphere_ref(lon, as_text(row.get("GPSLongitudeRef")).as_deref(), 'W');
+        return valid_gps(lat, lon);
+    }
+    None
+}
+
+fn meta_from_row(row: &serde_json::Map<String, Value>) -> ExifMeta {
+    let gps = gps_from_row(row);
+
+    let direction = first_f64(
+        row,
+        &[
+            "EXIF:GPSImgDirection",
+            "XMP:GPSImgDirection",
+            "Composite:GPSImgDirection",
+            "GPSImgDirection",
+        ],
+    )
+    .filter(|d| d.is_finite() && (0.0..=360.0).contains(d))
+    .map(|d| if d >= 360.0 || d == 0.0 { 0.0 } else { d });
 
     let mut taken_at = None;
     let mut taken_offset = None;
-    for key in ["DateTimeOriginal", "CreateDate", "FileModifyDate"] {
-        if let Some(s) = as_text(row.get(key)) {
-            if usable_datetime(&s) {
-                let (base, off) = split_offset(&s);
-                taken_at = Some(base);
-                taken_offset = off;
-                if key == "DateTimeOriginal" && taken_offset.is_none() {
-                    taken_offset = as_text(row.get("OffsetTimeOriginal"))
-                        .filter(|o| o.len() >= 6 && (o.starts_with('+') || o.starts_with('-')))
-                        .and_then(|o| o.get(..6).map(str::to_owned));
-                }
-                break;
-            }
+    let dt_candidates: [(&[&str], &[&str]); 3] = [
+        (
+            &[
+                "EXIF:DateTimeOriginal",
+                "XMP:DateTimeOriginal",
+                "DateTimeOriginal",
+            ],
+            &["EXIF:OffsetTimeOriginal", "OffsetTimeOriginal"],
+        ),
+        (
+            &["EXIF:CreateDate", "XMP:CreateDate", "CreateDate"],
+            &["EXIF:OffsetTimeDigitized", "OffsetTimeDigitized"],
+        ),
+        (&["File:FileModifyDate", "FileModifyDate"], &[]),
+    ];
+    for (dt_keys, off_keys) in dt_candidates {
+        if let Some(s) = dt_keys
+            .iter()
+            .filter_map(|k| as_text(row.get(*k)))
+            .find(|s| usable_datetime(s))
+        {
+            let (base, inline_off) = split_offset(&s);
+            taken_at = Some(base);
+            taken_offset = inline_off.or_else(|| {
+                first_text(row, off_keys).and_then(|o| normalize_offset(&o))
+            });
+            break;
         }
     }
 
-    let orientation = as_f64(row.get("Orientation"))
+    let orientation = first_f64(row, &["EXIF:Orientation", "Orientation"])
         .map(|o| o as u32)
         .filter(|o| (1..=8).contains(o));
 
@@ -318,17 +415,27 @@ pub fn read_meta_batch(paths: &[PathBuf]) -> Result<HashMap<String, ExifMeta>, S
     let mut args: Vec<String> = [
         "-json",
         "-n",
+        "-G0",
         "-api",
         "largefilesupport=1",
-        "-GPSLatitude",
-        "-GPSLatitudeRef",
-        "-GPSLongitude",
-        "-GPSLongitudeRef",
-        "-GPSImgDirection",
-        "-DateTimeOriginal",
-        "-OffsetTimeOriginal",
-        "-CreateDate",
-        "-FileModifyDate",
+        "-EXIF:GPSLatitude",
+        "-EXIF:GPSLatitudeRef",
+        "-EXIF:GPSLongitude",
+        "-EXIF:GPSLongitudeRef",
+        "-XMP:GPSLatitude",
+        "-XMP:GPSLongitude",
+        "-Composite:GPSLatitude",
+        "-Composite:GPSLongitude",
+        "-EXIF:GPSImgDirection",
+        "-XMP:GPSImgDirection",
+        "-EXIF:DateTimeOriginal",
+        "-XMP:DateTimeOriginal",
+        "-EXIF:OffsetTimeOriginal",
+        "-EXIF:CreateDate",
+        "-XMP:CreateDate",
+        "-EXIF:OffsetTimeDigitized",
+        "-File:FileModifyDate",
+        "-IFD0:Orientation",
         "-Orientation",
     ]
     .iter()
@@ -401,23 +508,33 @@ fn op_args(op: &WriteOp) -> Vec<String> {
             lat,
             lon,
             direction,
-        } => (
-            vec![
-                format!("-GPSLatitude={:.7}", lat.abs()),
-                format!("-GPSLatitudeRef={}", if *lat >= 0.0 { "N" } else { "S" }),
-                format!("-GPSLongitude={:.7}", lon.abs()),
-                format!("-GPSLongitudeRef={}", if *lon >= 0.0 { "E" } else { "W" }),
-                "-GPSAltitude=".into(),
-                "-GPSAltitudeRef=".into(),
-            ],
-            direction,
-        ),
+        } => {
+            // Normalize -0.0 to 0.0 and pass signed values with explicit Ref tags:
+            // EXIF stores the unsigned rational + N/S/E/W Ref, while any existing
+            // XMP-exif:GPS* tags preserve the true signed hemisphere instead of flipping.
+            let lat = if *lat == 0.0 { 0.0 } else { *lat };
+            let lon = if *lon == 0.0 { 0.0 } else { *lon };
+            (
+                vec![
+                    format!("-GPSLatitude={lat:.7}"),
+                    format!("-GPSLatitudeRef={}", if lat >= 0.0 { "N" } else { "S" }),
+                    format!("-GPSLongitude={lon:.7}"),
+                    format!("-GPSLongitudeRef={}", if lon >= 0.0 { "E" } else { "W" }),
+                    "-GPSAltitude=".into(),
+                    "-GPSAltitudeRef=".into(),
+                    "-XMP-exif:GPSAltitude=".into(),
+                    "-XMP-exif:GPSAltitudeRef=".into(),
+                    "-GPSHPositioningError=".into(),
+                    "-XMP-exif:GPSHPositioningError=".into(),
+                ],
+                direction,
+            )
+        }
     };
     if let Some(d) = direction {
-        args.push(format!(
-            "-GPSImgDirection={:.2}",
-            (d * 100.0).round() % 36000.0 / 100.0
-        ));
+        let rounded = ((d * 100.0).round() % 36000.0) / 100.0;
+        let normalized = if rounded == 0.0 { 0.0 } else { rounded };
+        args.push(format!("-GPSImgDirection={normalized:.2}"));
         args.push("-GPSImgDirectionRef=T".into());
     } else {
         args.push("-GPSImgDirection=".into());
@@ -841,6 +958,232 @@ mod tests {
         assert_eq!(res.len(), 2);
         assert!(res.iter().all(|r| r.is_ok()));
         assert_eq!(updates, vec![(1, 2), (2, 2)]);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_meta_from_row_group_priority_and_offsets() {
+        // Conflicting EXIF (Seoul N/E) and XMP (Buenos Aires S/W) must not mix
+        // EXIF magnitude with XMP hemisphere Refs.
+        let conflict = json!({
+            "EXIF:GPSLatitude": 37.5665,
+            "EXIF:GPSLatitudeRef": "N",
+            "EXIF:GPSLongitude": 126.978,
+            "EXIF:GPSLongitudeRef": "E",
+            "XMP:GPSLatitude": -34.603722,
+            "XMP:GPSLongitude": -58.381592,
+            "Composite:GPSLatitude": 37.5665,
+            "Composite:GPSLongitude": 126.978
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let meta = meta_from_row(&conflict);
+        let gps = meta.gps.expect("EXIF gps should resolve cleanly");
+        assert!((gps.lat - 37.5665).abs() < 1e-6);
+        assert!((gps.lon - 126.978).abs() < 1e-6);
+
+        // XMP-only signed coordinates are preserved as-is.
+        let xmp_only = json!({
+            "XMP:GPSLatitude": -34.603722,
+            "XMP:GPSLongitude": -58.381592,
+            "XMP:GPSImgDirection": 245.5
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let meta_xmp = meta_from_row(&xmp_only);
+        let gps_xmp = meta_xmp.gps.expect("XMP gps should resolve");
+        assert!((gps_xmp.lat - (-34.603722)).abs() < 1e-6);
+        assert!((gps_xmp.lon - (-58.381592)).abs() < 1e-6);
+        assert_eq!(meta_xmp.direction, Some(245.5));
+
+        // CreateDate uses OffsetTimeDigitized; blank camera placeholders are ignored.
+        let digitized = json!({
+            "EXIF:DateTimeOriginal": "0000:00:00 00:00:00",
+            "EXIF:OffsetTimeOriginal": "+  :  ",
+            "EXIF:CreateDate": "2024:06:01 10:15:30",
+            "EXIF:OffsetTimeDigitized": "+0900"
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let meta_dig = meta_from_row(&digitized);
+        assert_eq!(meta_dig.taken_at.as_deref(), Some("2024:06:01 10:15:30"));
+        assert_eq!(meta_dig.taken_offset.as_deref(), Some("+09:00"));
+
+        // Leading ./ normalization matches argfile_path prefixing.
+        assert_eq!(norm_key("./-photo.jpg"), meta_key(Path::new("-photo.jpg")));
+    }
+
+    #[test]
+    fn test_xmp_and_exif_hemisphere_stay_consistent_on_write_and_read() {
+        let Some(bin) = exiftool_bin() else { return };
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/pavilion.jpg");
+        let temp_dir =
+            std::env::temp_dir().join(format!("pom_xmp_hemi_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // 1. Pre-existing XMP + EXIF JPEG moved to Southern/Western hemisphere (Buenos Aires)
+        let f_both = temp_dir.join("both.jpg");
+        std::fs::copy(&src, &f_both).unwrap();
+        assert!(base_command(bin)
+            .args([
+                "-overwrite_original",
+                "-EXIF:GPSLatitude=37.5665",
+                "-EXIF:GPSLatitudeRef=N",
+                "-EXIF:GPSLongitude=126.978",
+                "-EXIF:GPSLongitudeRef=E",
+                "-XMP-exif:GPSLatitude=37.5665",
+                "-XMP-exif:GPSLongitude=126.978",
+                "-XMP-exif:GPSAltitude=150",
+                "-XMP-exif:GPSAltitudeRef=0",
+            ])
+            .arg(&f_both)
+            .output()
+            .unwrap()
+            .status
+            .success());
+
+        let res = write_batch(
+            &[(
+                f_both.clone(),
+                WriteOp::Set {
+                    lat: -34.603722,
+                    lon: -58.381592,
+                    direction: Some(359.999),
+                },
+            )],
+            true,
+        );
+        assert!(res[0].is_ok(), "write failed: {:?}", res[0]);
+
+        let raw_out = base_command(bin)
+            .args([
+                "-json",
+                "-n",
+                "-G0",
+                "-EXIF:GPSLatitude",
+                "-EXIF:GPSLatitudeRef",
+                "-EXIF:GPSLongitude",
+                "-EXIF:GPSLongitudeRef",
+                "-XMP:GPSLatitude",
+                "-XMP:GPSLongitude",
+                "-XMP:GPSAltitude",
+                "-EXIF:GPSImgDirection",
+            ])
+            .arg(&f_both)
+            .output()
+            .unwrap();
+        let rows: Vec<serde_json::Map<String, Value>> =
+            serde_json::from_slice(&raw_out.stdout).unwrap();
+        let row = &rows[0];
+        assert!((as_f64(row.get("EXIF:GPSLatitude")).unwrap() - 34.603722).abs() < 1e-6);
+        assert_eq!(as_text(row.get("EXIF:GPSLatitudeRef")).as_deref(), Some("S"));
+        assert!((as_f64(row.get("EXIF:GPSLongitude")).unwrap() - 58.381592).abs() < 1e-6);
+        assert_eq!(as_text(row.get("EXIF:GPSLongitudeRef")).as_deref(), Some("W"));
+        // Pre-existing XMP must carry negative signed coordinates, NOT flipped positive!
+        assert!((as_f64(row.get("XMP:GPSLatitude")).unwrap() - (-34.603722)).abs() < 1e-6);
+        assert!((as_f64(row.get("XMP:GPSLongitude")).unwrap() - (-58.381592)).abs() < 1e-6);
+        assert!(row.get("XMP:GPSAltitude").is_none(), "stale XMP altitude must be cleared");
+        assert_eq!(as_f64(row.get("EXIF:GPSImgDirection")), Some(0.0));
+
+        // 2. Conflicting EXIF (Seoul) vs XMP (Buenos Aires) read must never mix hemispheres
+        let f_conflict = temp_dir.join("conflict.jpg");
+        std::fs::copy(&src, &f_conflict).unwrap();
+        assert!(base_command(bin)
+            .args([
+                "-overwrite_original",
+                "-EXIF:GPSLatitude=37.5665",
+                "-EXIF:GPSLatitudeRef=N",
+                "-EXIF:GPSLongitude=126.978",
+                "-EXIF:GPSLongitudeRef=E",
+                "-XMP-exif:GPSLatitude=-34.603722",
+                "-XMP-exif:GPSLongitude=-58.381592",
+            ])
+            .arg(&f_conflict)
+            .output()
+            .unwrap()
+            .status
+            .success());
+
+        let meta_map = read_meta_batch(&[f_both.clone(), f_conflict.clone()]).unwrap();
+        let m_both = &meta_map[&meta_key(&f_both)];
+        assert!((m_both.gps.as_ref().unwrap().lat - (-34.603722)).abs() < 1e-6);
+        assert!((m_both.gps.as_ref().unwrap().lon - (-58.381592)).abs() < 1e-6);
+        assert_eq!(m_both.direction, Some(0.0));
+
+        let m_conflict = &meta_map[&meta_key(&f_conflict)];
+        let g_conflict = m_conflict.gps.as_ref().unwrap();
+        assert!((g_conflict.lat - 37.5665).abs() < 1e-6, "got lat {}", g_conflict.lat);
+        assert!((g_conflict.lon - 126.978).abs() < 1e-6, "got lon {}", g_conflict.lon);
+
+        // 3. PNG round-trip including Equator/Prime Meridian & Clear
+        let png_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/street.png");
+        let f_png = temp_dir.join("street.png");
+        std::fs::copy(&png_src, &f_png).unwrap();
+        let png_set = write_batch(
+            &[(
+                f_png.clone(),
+                WriteOp::Set {
+                    lat: -0.0,
+                    lon: -78.455833,
+                    direction: Some(-0.0),
+                },
+            )],
+            true,
+        );
+        assert!(png_set[0].is_ok(), "PNG write failed: {:?}", png_set[0]);
+        let png_meta = read_meta_batch(std::slice::from_ref(&f_png)).unwrap();
+        let g_png = png_meta[&meta_key(&f_png)].gps.as_ref().unwrap();
+        assert!((g_png.lat - 0.0).abs() < 1e-6);
+        assert!((g_png.lon - (-78.455833)).abs() < 1e-6);
+        assert_eq!(png_meta[&meta_key(&f_png)].direction, Some(0.0));
+
+        let png_clear = write_batch(&[(f_png.clone(), WriteOp::Clear)], true);
+        assert!(png_clear[0].is_ok());
+        let png_after = read_meta_batch(std::slice::from_ref(&f_png)).unwrap();
+        assert!(png_after[&meta_key(&f_png)].gps.is_none());
+
+        // 4. macOS HEIC round-trip (Set, Direction, Clear) when sips is available
+        #[cfg(target_os = "macos")]
+        {
+            let f_heic = temp_dir.join("pavilion.heic");
+            let sips_ok = Command::new("/usr/bin/sips")
+                .args(["-s", "format", "heic"])
+                .arg(&src)
+                .arg("--out")
+                .arg(&f_heic)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if sips_ok {
+                let heic_set = write_batch(
+                    &[(
+                        f_heic.clone(),
+                        WriteOp::Set {
+                            lat: -33.86882,
+                            lon: 151.209295,
+                            direction: Some(180.5),
+                        },
+                    )],
+                    true,
+                );
+                assert!(heic_set[0].is_ok(), "HEIC write failed: {:?}", heic_set[0]);
+                let heic_meta = read_meta_batch(std::slice::from_ref(&f_heic)).unwrap();
+                let m_heic = &heic_meta[&meta_key(&f_heic)];
+                let g_heic = m_heic.gps.as_ref().expect("HEIC gps must exist");
+                assert!((g_heic.lat - (-33.86882)).abs() < 1e-6);
+                assert!((g_heic.lon - 151.209295).abs() < 1e-6);
+                assert_eq!(m_heic.direction, Some(180.5));
+
+                let heic_clear = write_batch(&[(f_heic.clone(), WriteOp::Clear)], true);
+                assert!(heic_clear[0].is_ok());
+                let heic_after = read_meta_batch(std::slice::from_ref(&f_heic)).unwrap();
+                assert!(heic_after[&meta_key(&f_heic)].gps.is_none());
+            }
+        }
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

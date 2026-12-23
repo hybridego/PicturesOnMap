@@ -17,6 +17,7 @@ export function wedgeRangeMeters(
 }
 
 export function bearingBetween(from: GpsPoint, to: GpsPoint): number {
+  if (from.lat === to.lat && from.lon === to.lon) return 0;
   const φ1 = (from.lat * Math.PI) / 180;
   const φ2 = (to.lat * Math.PI) / 180;
   const Δλ = ((to.lon - from.lon) * Math.PI) / 180;
@@ -36,7 +37,8 @@ export function fovWedgeRing(
   steps = 12,
 ): [number, number][] {
   const half = fovDeg / 2;
-  const mPerDegLon = M_PER_DEG_LAT * Math.cos((center.lat * Math.PI) / 180);
+  const cosLat = Math.max(0.01, Math.cos((center.lat * Math.PI) / 180));
+  const mPerDegLon = M_PER_DEG_LAT * cosLat;
   const ring: [number, number][] = [[center.lon, center.lat]];
   for (let i = 0; i <= steps; i++) {
     const a = directionDeg - half + (fovDeg * i) / steps;

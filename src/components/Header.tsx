@@ -143,7 +143,7 @@ export const Header = memo(function Header({
             className={`h-1.5 w-1.5 rounded-full transition ${
               settings.preserveMtime
                 ? "bg-[var(--pom-success)]"
-                : "bg-[#55555e]"
+                : "bg-[var(--pom-subtle)]/50"
             }`}
             aria-hidden
           />
@@ -190,7 +190,7 @@ export const Header = memo(function Header({
           disabled={!canSave}
           className={`inline-flex h-[28px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2.5 text-[12px] font-semibold transition lg:px-3 ${
             canSave
-              ? "pom-primary border-[#4b9cf5]/50"
+              ? "pom-primary border-[var(--pom-accent-strong)]/50"
               : "cursor-not-allowed border-[var(--pom-line)] bg-[var(--pom-surface)] text-[var(--pom-subtle)]"
           }`}
           title={saveTitle}

@@ -73,8 +73,96 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Configure macOS signing
+        if: startsWith(matrix.platform, 'macos-')
+        shell: bash
+        env:
+          SECRET_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          SECRET_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          SECRET_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          SECRET_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          SECRET_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          SECRET_APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          SECRET_APPLE_ID: ${{ secrets.APPLE_ID }}
+          SECRET_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          SECRET_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          set_env() {
+            local key="$1"
+            local val="$2"
+            local delim="__EOF_${RANDOM}_${RANDOM}__"
+            {
+              printf '%s<<%s\n' "$key" "$delim"
+              printf '%s\n' "$val"
+              printf '%s\n' "$delim"
+            } >> "$GITHUB_ENV"
+          }
+
+          if [ -n "${SECRET_APPLE_CERTIFICATE:-}" ]; then
+            echo "macOS signing mode: Apple Developer ID"
+            CERT_B64="$(printf '%s' "$SECRET_APPLE_CERTIFICATE" | tr -d '[:space:]')"
+            set_env "APPLE_CERTIFICATE" "$CERT_B64"
+            if [ -n "${SECRET_APPLE_CERTIFICATE_PASSWORD:-}" ]; then
+              set_env "APPLE_CERTIFICATE_PASSWORD" "$SECRET_APPLE_CERTIFICATE_PASSWORD"
+            fi
+            if [ -n "${SECRET_APPLE_SIGNING_IDENTITY:-}" ]; then
+              set_env "APPLE_SIGNING_IDENTITY" "$SECRET_APPLE_SIGNING_IDENTITY"
+            fi
+
+            if [ -n "${SECRET_APPLE_API_KEY:-}" ] && [ -n "${SECRET_APPLE_API_ISSUER:-}" ] && [ -n "${SECRET_APPLE_API_KEY_P8:-}" ]; then
+              KEY_PATH="${RUNNER_TEMP}/AuthKey_${SECRET_APPLE_API_KEY}.p8"
+              if printf '%s' "$SECRET_APPLE_API_KEY_P8" | grep -q -- "-----BEGIN"; then
+                printf '%s\n' "$SECRET_APPLE_API_KEY_P8" > "$KEY_PATH"
+              else
+                printf '%s' "$SECRET_APPLE_API_KEY_P8" | tr -d '[:space:]' | base64 --decode > "$KEY_PATH"
+              fi
+              chmod 600 "$KEY_PATH"
+              set_env "APPLE_API_KEY" "$SECRET_APPLE_API_KEY"
+              set_env "APPLE_API_ISSUER" "$SECRET_APPLE_API_ISSUER"
+              set_env "APPLE_API_KEY_PATH" "$KEY_PATH"
+              set_env "MACOS_NOTARIZED" "true"
+            elif [ -n "${SECRET_APPLE_ID:-}" ] && [ -n "${SECRET_APPLE_PASSWORD:-}" ] && [ -n "${SECRET_APPLE_TEAM_ID:-}" ]; then
+              set_env "APPLE_ID" "$SECRET_APPLE_ID"
+              set_env "APPLE_PASSWORD" "$SECRET_APPLE_PASSWORD"
+              set_env "APPLE_TEAM_ID" "$SECRET_APPLE_TEAM_ID"
+              set_env "MACOS_NOTARIZED" "true"
+            fi
+          else
+            echo "macOS signing mode: ad-hoc (-)"
+            set_env "APPLE_SIGNING_IDENTITY" "-"
+          fi
+
       - name: Build Tauri app
         run: npm run tauri build -- ${{ matrix.args }}
+
+      - name: Verify macOS bundle signature
+        if: startsWith(matrix.platform, 'macos-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          DMGS=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          if [ "${#DMGS[@]}" -eq 0 ]; then
+            echo "No macOS DMG found to verify" >&2
+            exit 1
+          fi
+          DMG_PATH="${DMGS[0]}"
+          MOUNT_DIR="${RUNNER_TEMP}/dmg-verify"
+          mkdir -p "$MOUNT_DIR"
+          hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+          trap 'hdiutil detach "$MOUNT_DIR" || true' EXIT
+          codesign --verify --deep --strict --verbose=2 "$MOUNT_DIR/PicturesOnMap.app"
+          codesign -dv --verbose=4 "$MOUNT_DIR/PicturesOnMap.app"
+          if [ "${MACOS_NOTARIZED:-}" = "true" ]; then
+            xcrun stapler validate "$MOUNT_DIR/PicturesOnMap.app"
+            spctl -a -vv "$MOUNT_DIR/PicturesOnMap.app"
+          fi
+
+      - name: Clean up temporary Apple API key
+        if: always() && startsWith(matrix.platform, 'macos-')
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}"/AuthKey_*.p8
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -98,10 +186,38 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Prepare release notes
+        shell: bash
+        env:
+          HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
+          HAS_APPLE_NOTARY: ${{ (secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY_P8 != '') || (secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '') }}
+        run: |
+          if [ "$HAS_APPLE_CERT" = "true" ] && [ "$HAS_APPLE_NOTARY" = "true" ]; then
+            cat <<'EOF' > release-notes.md
+          ### macOS 설치 요구 사항
+          - EXIF 읽기/쓰기를 위해 [ExifTool](https://exiftool.org/)을 설치하세요: `brew install exiftool`
+          EOF
+          else
+            cat <<'EOF' > release-notes.md
+          ### macOS 설치 안내 (Apple 공증 미적용)
+          이 릴리스는 유료 Apple Developer 공증 없이 ad-hoc 서명으로 빌드되어, 처음 실행할 때 macOS Gatekeeper 경고가 표시됩니다.
+
+          1. `.dmg`를 열고 `PicturesOnMap.app`을 **응용 프로그램(`/Applications`)** 폴더로 복사합니다.
+          2. 앱을 실행해 경고가 뜨면 **완료**를 누릅니다 (**휴지통으로 이동**을 누르지 마세요).
+          3. **시스템 설정 → 개인정보 보호 및 보안** 아래쪽 **보안** 항목에서 **확인 없이 열기**를 눌러 승인합니다.
+             - 또는 터미널에서 격리 속성을 제거한 뒤 실행할 수 있습니다:
+               ```bash
+               xattr -dr com.apple.quarantine /Applications/PicturesOnMap.app
+               ```
+          4. EXIF 읽기/쓰기를 위해 [ExifTool](https://exiftool.org/)을 설치하세요: `brew install exiftool`
+          EOF
+          fi
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           draft: false
+          body_path: release-notes.md
           generate_release_notes: true
           files: |
             dist/**/*.dmg

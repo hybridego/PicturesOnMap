@@ -127,6 +127,19 @@ Tauri 2 · React 19 · TypeScript · Tailwind CSS v4 · MapLibre GL / Leaflet ·
 
 ## 실행·설치
 
+### GitHub Releases에서 설치 (macOS)
+
+[Releases](https://github.com/hybridego/PicturesOnMap/releases)에서 `PicturesOnMap_*_universal.dmg`를 내려받아 `PicturesOnMap.app`을 **응용 프로그램(`/Applications`)** 폴더로 복사합니다.
+
+- **EXIF 저장 필수:** `brew install exiftool`
+- **처음 실행 시 Gatekeeper 경고가 뜨는 경우:** 현재 배포 빌드는 유료 Apple Developer 공증(Notarization) 없이 ad-hoc 서명되어 있어, 인터넷에서 내려받은 `.dmg`를 처음 실행할 때 macOS가 차단할 수 있습니다.
+  1. 경고창에서 **완료** 클릭 (**휴지통으로 이동** X)
+  2. **시스템 설정 → 개인정보 보호 및 보안** 아래쪽 **보안** 항목에서 **확인 없이 열기** 클릭 후 승인
+  3. 또는 터미널에서 격리 속성을 제거한 뒤 실행:
+     ```bash
+     xattr -dr com.apple.quarantine /Applications/PicturesOnMap.app
+     ```
+
 ### 요구 사항
 
 - Node 20+
@@ -158,6 +171,8 @@ npm run tauri dev            # Tauri 데스크톱 앱 개발 실행
 
 ```bash
 npm run tauri build
+# 다른 Mac에 전달할 때 번들 ad-hoc 서명이 필요하면:
+APPLE_SIGNING_IDENTITY="-" npm run tauri build -- --bundles dmg
 ```
 
 ### GitHub Actions 자동 빌드
@@ -165,9 +180,19 @@ npm run tauri build
 | 워크플로 | 트리거 | 내용 |
 |----------|--------|------|
 | [CI](.github/workflows/ci.yml) | `main` push · Pull Request · 수동 | TypeScript 타입 검사, 프론트 빌드, Rust 테스트, Playwright E2E |
-| [Build](.github/workflows/build.yml) | `main` push · `v*` 태그 · 수동 | macOS Universal(dmg) · Linux(deb/AppImage) · Windows(NSIS) Tauri 빌드 후 아티팩트 업로드, 태그 푸시 시 Draft Release 생성 |
+| [Build](.github/workflows/build.yml) | `main` push · `v*` 태그 · 수동 | macOS Universal(dmg) · Linux(deb/AppImage) · Windows(NSIS) Tauri 빌드 후 아티팩트 업로드, 태그 푸시 시 GitHub Release 생성 |
 
-Actions 탭의 실행 결과에서 빌드 아티팩트를 내려받을 수 있습니다. 버전 태그(`v0.1.0` 등)를 푸시하면 Draft GitHub Release에 설치 파일이 첨부됩니다.
+Actions 탭의 실행 결과에서 빌드 아티팩트를 내려받을 수 있습니다. 버전 태그(`v0.1.0` 등)를 푸시하면 GitHub Release에 설치 파일과 설치 안내가 자동으로 게시됩니다.
+
+#### macOS 코드 서명 및 공증 (선택)
+
+`build.yml`은 기본적으로 macOS Universal 번들에 ad-hoc 서명(`-`)을 적용하고 `codesign --verify --deep --strict`로 검증합니다. Apple Developer Program 계정이 있다면 아래 GitHub Actions Secrets를 등록하는 것만으로 자동 코드 서명 및 Apple 공증(Notarization)으로 전환됩니다.
+
+| 용도 | GitHub Secrets |
+|------|----------------|
+| 서명 (필수) | `APPLE_CERTIFICATE` (`.p12` base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` |
+| 공증 — API Key 방식 (권장) | `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_P8` (`.p8` 내용) |
+| 공증 — Apple ID 방식 (대안) | `APPLE_ID`, `APPLE_PASSWORD` (앱 암호), `APPLE_TEAM_ID` |
 
 ### macOS에서 지도가 안 보이거나 "API KEY REQUIRED"일 때
 

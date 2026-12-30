@@ -131,7 +131,7 @@ Tauri 2 · React 19 · TypeScript · Tailwind CSS v4 · MapLibre GL / Leaflet ·
 
 [Releases](https://github.com/hybridego/PicturesOnMap/releases)에서 `PicturesOnMap_*_universal.dmg`를 내려받아 `PicturesOnMap.app`을 **응용 프로그램(`/Applications`)** 폴더로 복사합니다.
 
-- **EXIF 저장 필수:** `brew install exiftool`
+- **별도 의존성 설치 불필요:** ExifTool 런타임이 앱 내부에 기본 번들되어 있어 `brew install exiftool` 없이도 바로 GPS 읽기/저장이 동작합니다.
 - **처음 실행 시 Gatekeeper 경고가 뜨는 경우:** 현재 배포 빌드는 유료 Apple Developer 공증(Notarization) 없이 ad-hoc 서명되어 있어, 인터넷에서 내려받은 `.dmg`를 처음 실행할 때 macOS가 차단할 수 있습니다.
   1. 경고창에서 **완료** 클릭 (**휴지통으로 이동** X)
   2. **시스템 설정 → 개인정보 보호 및 보안** 아래쪽 **보안** 항목에서 **확인 없이 열기** 클릭 후 승인
@@ -140,19 +140,18 @@ Tauri 2 · React 19 · TypeScript · Tailwind CSS v4 · MapLibre GL / Leaflet ·
      xattr -dr com.apple.quarantine /Applications/PicturesOnMap.app
      ```
 
-### 요구 사항
+### 빌드 요구 사항 (소스 빌드 시)
 
 - Node 20+
 - Rust stable
-- [ExifTool](https://exiftool.org/) (EXIF 읽기/쓰기)
-- **macOS:** `xcode-select --install` · `brew install exiftool`
+- **macOS:** `xcode-select --install`
 - **Linux:** WebKitGTK 4.1 등 Tauri 의존성
   ```bash
   sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
   ```
-- **Windows:** Rust MSVC toolchain, WebView2(Windows 11 기본 포함), ExifTool을 설치하고 `PATH`에 추가
+- **Windows:** Rust MSVC toolchain, WebView2(Windows 11 기본 포함)
 
-**ExifTool 탐색 경로:** `EXIFTOOL_PATH` 환경변수 → `PATH`(`exiftool`) → `/opt/homebrew/bin/exiftool` → `/usr/local/bin/exiftool` → `/opt/local/bin/exiftool` → `/usr/bin/exiftool` (Finder 실행 등 셸 PATH가 없는 환경 포함)
+**ExifTool 번들 및 탐색 경로:** `tauri dev` / `tauri build` 실행 시 `npm run prepare:exiftool`이 플랫폼별 ExifTool 런타임을 자동으로 스테이징해 앱 리소스에 내장합니다. 실행 시 `EXIFTOOL_PATH` 환경변수 → 앱 내장 ExifTool 리소스 → 시스템 `PATH` 및 기본 설치 경로 순으로 탐색하며, 읽기 시에는 순수 Rust EXIF/XMP 파서 폴백도 함께 제공합니다.
 
 **썸네일·프리뷰 캐시 위치:** OS별 앱 캐시 디렉터리(`app_cache_dir`) 하위 `thumbs/`(썸네일), `previews/`(HEIC 퀵뷰 프리뷰), `samples-session/`(샘플 세션 복사본)
 
@@ -207,7 +206,8 @@ Actions 탭의 실행 결과에서 빌드 아티팩트를 내려받을 수 있�
 npx tsc --noEmit             # TypeScript 타입 검사
 npm run build                # 프론트엔드 프로덕션 빌드
 npm run test:e2e             # Playwright E2E 테스트 (WebKit + Chromium, ?map=leaflet)
-cd src-tauri && cargo test   # Rust 단위·통합 테스트 (exiftool 미설치 시 통합 테스트는 자동 건너뜀)
+npm run prepare:exiftool     # 번들용 ExifTool 런타임 스테이징
+cd src-tauri && cargo test   # Rust 단위·통합 테스트
 ```
 
 ### 프로젝트 구조
@@ -231,12 +231,14 @@ cd src-tauri && cargo test   # Rust 단위·통합 테스트 (exiftool 미설치
 
 CARTO basemaps CDN은 키가 필요해 워터마크 타일을 반환하므로 **사용하지 않습니다.**
 
-## EXIF 쓰기 규칙
+## EXIF · Adobe Lightroom 호환 규칙
 
 - 원본 overwrite + **`-P` 기본** (파일 mtime 보존)
-- GPS lat/lon (+ 선택적 `GPSImgDirection`)
-- 촬영 방향만 바꾸거나 지우면 기존 좌표와 고도 유지
-- 좌표 이동 시 기존 `GPSAltitude`/`GPSAltitudeRef` 제거
+- **Adobe Lightroom Classic Map 양방향 호환:**
+  - 저장 시 `EXIF:GPS*`(절댓값 + N/S/E/W Ref + `WGS-84`)와 `XMP-exif:GPS*`(Adobe XMP DMS 규격)를 동시에 기록하고 잔존 `GPSStatus=V`(Measurement Void)를 정리해 JPEG · PNG · HEIC 모두 Lightroom/Camera Raw/Bridge에서 즉시 인식
+  - 읽기 시 내장 EXIF/XMP(`photoshop:DateCreated` 포함) 및 인접한 기존 `.xmp` 사이드카까지 지원하며, 이미 `.xmp` 사이드카가 존재하는 파일은 저장/삭제 시 사이드카의 GPS 태그도 함께 동기화(새 사이드카 파일은 생성하지 않음)
+- 촬영 방향(`GPSImgDirection`)만 바꾸거나 지우면 기존 좌표와 고도 유지
+- 좌표 이동 시 기존 `GPSAltitude`/`GPSAltitudeRef` 및 `GPSHPositioningError` 제거
 - 위치 지우기 시 GPS 태그 전체 삭제(`-GPS:all=`, `-XMP-exif:GPS*=`)
 
 ## 라이선스

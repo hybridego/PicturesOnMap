@@ -163,7 +163,26 @@ pub fn thumbnail_path(
         }
     }
 
-    let img = image::open(path).map_err(|e| format!("이미지 열기 실패: {e}"))?;
+    let img = match image::open(path) {
+        Ok(decoded) => decoded,
+        Err(_e) => {
+            #[cfg(target_os = "macos")]
+            {
+                return sips_to_jpeg_atomic(
+                    path,
+                    cache_dir,
+                    &key,
+                    THUMB_MAX,
+                    &cache_path,
+                    "썸네일 생성 실패",
+                );
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                return Err(format!("이미지 열기 실패: {_e}"));
+            }
+        }
+    };
     let mut thumb = img.thumbnail(THUMB_MAX, THUMB_MAX);
     if let Some(o) = orientation
         .and_then(|o| u8::try_from(o).ok())

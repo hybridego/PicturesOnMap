@@ -75,11 +75,9 @@ where
     on_progress(0, total);
 
     let mut meta_map: HashMap<String, exif_tool::ExifMeta> = HashMap::with_capacity(total);
-    if exif_tool::exiftool_available() {
-        // A failed batch must not make existing GPS data look absent.
-        for chunk in paths.chunks(200) {
-            meta_map.extend(exif_tool::read_meta_batch(chunk)?);
-        }
+    // A failed batch must not make existing GPS data look absent.
+    for chunk in paths.chunks(200) {
+        meta_map.extend(exif_tool::read_meta_batch_or_fallback(chunk)?);
     }
 
     let done_count = AtomicUsize::new(0);
@@ -127,4 +125,48 @@ where
         .collect();
 
     Ok(photos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imports_lightroom_geotagged_photos_with_gps_and_thumbnails() {
+        let samples_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../samples");
+        let cache_dir =
+            std::env::temp_dir().join(format!("pom_import_test_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&cache_dir).unwrap();
+
+        let mut inputs = vec![samples_dir.join("bridge.jpg").to_string_lossy().to_string()];
+        for lr_name in [
+            "20261125143039_DSC4457.jpg",
+            "20261127100354_DSC4490.jpg",
+            "20261205100731_DSC4508.jpg",
+            "20261225111236_DSC4668.jpg",
+        ] {
+            let p = samples_dir.join(lr_name);
+            if p.is_file() {
+                inputs.push(p.to_string_lossy().to_string());
+            }
+        }
+
+        let photos = import_paths(inputs.clone(), &cache_dir, |_, _| {}).unwrap();
+        assert_eq!(photos.len(), inputs.len());
+        for photo in &photos {
+            assert!(
+                photo.gps.is_some(),
+                "expected GPS for imported photo {}, got None",
+                photo.name
+            );
+            assert!(
+                photo.thumb_path.as_ref().is_some_and(|p| Path::new(p).is_file()),
+                "expected valid thumbnail for {}, err={:?}",
+                photo.name,
+                photo.thumb_error
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&cache_dir);
+    }
 }

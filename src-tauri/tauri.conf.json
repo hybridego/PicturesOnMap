@@ -4,9 +4,9 @@
   "version": "0.1.1",
   "identifier": "app.picturesonmap.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run prepare:exiftool && npm run dev",
     "devUrl": "http://127.0.0.1:43142",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run prepare:exiftool && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -32,7 +32,14 @@
     "active": true,
     "targets": "all",
     "resources": {
-      "../samples/": "samples/"
+      "../samples/bridge.jpg": "samples/bridge.jpg",
+      "../samples/coast.jpg": "samples/coast.jpg",
+      "../samples/demo-track.gpx": "samples/demo-track.gpx",
+      "../samples/harbor.jpg": "samples/harbor.jpg",
+      "../samples/lighthouse.jpg": "samples/lighthouse.jpg",
+      "../samples/pavilion.jpg": "samples/pavilion.jpg",
+      "../samples/street.png": "samples/street.png",
+      "vendor/exiftool/": "exiftool/"
     },
     "icon": [
       "icons/32x32.png",

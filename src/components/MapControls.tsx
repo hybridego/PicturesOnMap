@@ -112,9 +112,9 @@ export const MapToolbar = memo(function MapToolbar({
         {backendWarning && (
           <div
             className="shrink-0 whitespace-nowrap rounded-[2px] border border-[var(--pom-danger)]/45 bg-[var(--pom-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--pom-danger-ink)]"
-            title="exiftool이 설치되어 있지 않아 GPS 읽기/쓰기가 불가합니다"
+            title="ExifTool 런타임을 실행할 수 없어 파일에 GPS를 저장할 수 없습니다"
           >
-            exiftool 필요
+            ExifTool 확인 필요
           </div>
         )}
         {isWebglFallback && (

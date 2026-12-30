@@ -41,7 +41,6 @@ jobs:
             file \
             libxdo-dev \
             libssl-dev \
-            libimage-exiftool-perl \
             libappindicator3-dev \
             librsvg2-dev \
             patchelf
@@ -54,6 +53,9 @@ jobs:
 
       - name: Frontend build
         run: npm run build
+
+      - name: Stage bundled ExifTool
+        run: npm run prepare:exiftool
 
       - name: Rust tests
         working-directory: src-tauri

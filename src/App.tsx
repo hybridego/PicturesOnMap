@@ -294,7 +294,7 @@ export default function App() {
       .then((b) => {
         setBackendOk(b.exiftool);
         if (!b.exiftool) {
-          setToast("exiftool이 없습니다. GPS 읽기/쓰기가 불가합니다.");
+          setToast("ExifTool 런타임을 실행할 수 없어 GPS 저장이 비활성화되었습니다.");
         }
       })
       .catch((e) => {

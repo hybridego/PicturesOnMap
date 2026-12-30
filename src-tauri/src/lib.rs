@@ -1,6 +1,7 @@
 mod exif_tool;
 mod gpx_match;
 mod import;
+mod native_meta;
 mod thumbs;
 
 use exif_tool::GpsPoint;
@@ -262,7 +263,7 @@ async fn match_gpx(
 async fn read_photo_gps(path: String) -> Result<Option<GpsPoint>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path_buf = PathBuf::from(&path);
-        let map = exif_tool::read_meta_batch(std::slice::from_ref(&path_buf))?;
+        let map = exif_tool::read_meta_batch_or_fallback(std::slice::from_ref(&path_buf))?;
         let key = exif_tool::meta_key(&path_buf);
         Ok(map.get(&key).and_then(|m| m.gps.clone()))
     })
@@ -362,6 +363,12 @@ async fn prepare_samples(app: tauri::AppHandle) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            if let Ok(res_dir) = app.path().resource_dir() {
+                exif_tool::register_resource_dir(res_dir);
+            }
+            Ok(())
+        })
         .manage(GpxCacheState(Mutex::new(None)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

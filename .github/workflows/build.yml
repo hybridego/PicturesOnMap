@@ -154,6 +154,11 @@ jobs:
           trap 'hdiutil detach "$MOUNT_DIR" || true' EXIT
           codesign --verify --deep --strict --verbose=2 "$MOUNT_DIR/PicturesOnMap.app"
           codesign -dv --verbose=4 "$MOUNT_DIR/PicturesOnMap.app"
+          BUNDLED_ET="$MOUNT_DIR/PicturesOnMap.app/Contents/Resources/exiftool"
+          test -f "$BUNDLED_ET/exiftool"
+          test -f "$BUNDLED_ET/lib/Image/ExifTool.pm"
+          ET_VER="$(env -u PERL5OPT -u PERL5LIB -u PERLLIB /usr/bin/perl -I "$BUNDLED_ET/lib" "$BUNDLED_ET/exiftool" -ver)"
+          echo "Verified bundled ExifTool in DMG: $ET_VER"
           if [ "${MACOS_NOTARIZED:-}" = "true" ]; then
             xcrun stapler validate "$MOUNT_DIR/PicturesOnMap.app"
             spctl -a -vv "$MOUNT_DIR/PicturesOnMap.app"
@@ -194,13 +199,13 @@ jobs:
         run: |
           if [ "$HAS_APPLE_CERT" = "true" ] && [ "$HAS_APPLE_NOTARY" = "true" ]; then
             cat <<'EOF' > release-notes.md
-          ### macOS 설치 요구 사항
-          - EXIF 읽기/쓰기를 위해 [ExifTool](https://exiftool.org/)을 설치하세요: `brew install exiftool`
+          ### 설치 안내
+          - ExifTool이 앱 내부에 기본 포함되어 있어 별도 도구 설치 없이 바로 GPS 읽기/저장이 동작합니다 (Adobe Lightroom Classic Map 모듈 호환).
           EOF
           else
             cat <<'EOF' > release-notes.md
           ### macOS 설치 안내 (Apple 공증 미적용)
-          이 릴리스는 유료 Apple Developer 공증 없이 ad-hoc 서명으로 빌드되어, 처음 실행할 때 macOS Gatekeeper 경고가 표시됩니다.
+          이 릴리스는 유료 Apple Developer 공증 없이 ad-hoc 서명으로 빌드되어, 처음 실행할 때 macOS Gatekeeper 경고가 표시됩니다. (ExifTool은 앱에 내장되어 있어 별도 설치가 필요 없습니다.)
 
           1. `.dmg`를 열고 `PicturesOnMap.app`을 **응용 프로그램(`/Applications`)** 폴더로 복사합니다.
           2. 앱을 실행해 경고가 뜨면 **완료**를 누릅니다 (**휴지통으로 이동**을 누르지 마세요).
@@ -209,7 +214,6 @@ jobs:
                ```bash
                xattr -dr com.apple.quarantine /Applications/PicturesOnMap.app
                ```
-          4. EXIF 읽기/쓰기를 위해 [ExifTool](https://exiftool.org/)을 설치하세요: `brew install exiftool`
           EOF
           fi
 

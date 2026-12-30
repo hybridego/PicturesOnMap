@@ -54,7 +54,7 @@ export const Header = memo(function Header({
 
   let saveTitle = "저장할 위치 변경이 없습니다";
   if (!desktop) saveTitle = desktopHint;
-  else if (backendOk === false) saveTitle = "ExifTool을 설치한 뒤 다시 실행하세요";
+  else if (backendOk === false) saveTitle = "ExifTool 런타임을 실행할 수 없습니다";
   else if (saving) saveTitle = "저장 중…";
   else if (importing) saveTitle = "사진을 가져오는 중…";
   else if (canSave) saveTitle = `변경된 사진 ${dirtyCount}장에 저장 (⌘S)`;

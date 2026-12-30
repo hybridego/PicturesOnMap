@@ -179,7 +179,7 @@ APPLE_SIGNING_IDENTITY="-" npm run tauri build -- --bundles dmg
 | 워크플로 | 트리거 | 내용 |
 |----------|--------|------|
 | [CI](.github/workflows/ci.yml) | `main` push · Pull Request · 수동 | TypeScript 타입 검사, 프론트 빌드, Rust 테스트, Playwright E2E |
-| [Build](.github/workflows/build.yml) | `main` push · `v*` 태그 · 수동 | macOS Universal(dmg) · Linux(deb/AppImage) · Windows(NSIS) Tauri 빌드 후 아티팩트 업로드, 태그 푸시 시 GitHub Release 생성 |
+| [Build](.github/workflows/build.yml) | `v*` 태그 · 수동 | macOS Universal(dmg) · Linux(deb/AppImage) · Windows(NSIS) Tauri 빌드 후 아티팩트 업로드, 태그 푸시 시 GitHub Release 생성 |
 
 Actions 탭의 실행 결과에서 빌드 아티팩트를 내려받을 수 있습니다. 버전 태그(`v0.1.0` 등)를 푸시하면 GitHub Release에 설치 파일과 설치 안내가 자동으로 게시됩니다.
 

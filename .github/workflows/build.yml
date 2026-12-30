@@ -2,7 +2,6 @@ name: Build
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -19,7 +18,7 @@ jobs:
       matrix:
         include:
           - name: macOS Universal
-            platform: macos-15
+            platform: macos-15-intel
             args: --target universal-apple-darwin --bundles dmg
             artifact_path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           - name: Linux x64

@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
@@ -192,6 +193,75 @@ async function preparePerlBundle() {
   }
 }
 
+function extractZip(zipPath, destDir) {
+  const buf = fs.readFileSync(zipPath);
+  const rootResolved = path.resolve(destDir);
+  fs.mkdirSync(rootResolved, { recursive: true });
+
+  let eocd = -1;
+  const minSearch = Math.max(0, buf.length - 65558);
+  for (let i = buf.length - 22; i >= minSearch; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) {
+    throw new Error(`Invalid ZIP archive (missing EOCD): ${zipPath}`);
+  }
+
+  const totalEntries = buf.readUInt16LE(eocd + 10);
+  let cdPos = buf.readUInt32LE(eocd + 16);
+
+  for (let idx = 0; idx < totalEntries; idx++) {
+    if (buf.readUInt32LE(cdPos) !== 0x02014b50) {
+      throw new Error(`Corrupt ZIP central directory entry at ${cdPos}`);
+    }
+    const method = buf.readUInt16LE(cdPos + 10);
+    const compSize = buf.readUInt32LE(cdPos + 20);
+    const nameLen = buf.readUInt16LE(cdPos + 28);
+    const extraLen = buf.readUInt16LE(cdPos + 30);
+    const commentLen = buf.readUInt16LE(cdPos + 32);
+    const localHeaderOffset = buf.readUInt32LE(cdPos + 42);
+    const rawName = buf
+      .subarray(cdPos + 46, cdPos + 46 + nameLen)
+      .toString("utf8")
+      .replace(/\\/g, "/");
+    cdPos += 46 + nameLen + extraLen + commentLen;
+
+    if (!rawName || rawName === "/") continue;
+    const outPath = path.resolve(rootResolved, rawName);
+    if (outPath !== rootResolved && !outPath.startsWith(rootResolved + path.sep)) {
+      throw new Error(`Unsafe ZIP entry path: ${rawName}`);
+    }
+
+    if (rawName.endsWith("/")) {
+      fs.mkdirSync(outPath, { recursive: true });
+      continue;
+    }
+
+    if (buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error(`Corrupt ZIP local header at ${localHeaderOffset}`);
+    }
+    const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const compData = buf.subarray(dataStart, dataStart + compSize);
+
+    let fileBytes;
+    if (method === 0) {
+      fileBytes = compData;
+    } else if (method === 8) {
+      fileBytes = zlib.inflateRawSync(compData);
+    } else {
+      throw new Error(`Unsupported ZIP compression method ${method} for ${rawName}`);
+    }
+
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, fileBytes);
+  }
+}
+
 async function prepareWindowsBundle() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pom-exiftool-win-"));
   try {
@@ -227,23 +297,7 @@ async function prepareWindowsBundle() {
     }
 
     const extractDir = path.join(tmpDir, "extracted");
-    fs.mkdirSync(extractDir, { recursive: true });
-    if (process.platform === "win32") {
-      execFileSync(
-        "powershell.exe",
-        [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
-        ],
-        { stdio: "inherit" },
-      );
-    } else {
-      execFileSync("unzip", ["-q", zipPath, "-d", extractDir], {
-        stdio: "inherit",
-      });
-    }
+    extractZip(zipPath, extractDir);
 
     const entries = fs.readdirSync(extractDir, { withFileTypes: true });
     const innerDir =
